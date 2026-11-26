@@ -48,6 +48,15 @@ Synthetic-phantom numbers are a functional check, **not** results to report.
 * All parameters are in `amcd/segment.py::AMCDConfig`.
 
 ## Revision experiments (review response)
+**One command for everything that needs the images** (resumable; ~6–7 h on a 2-core laptop):
+```bash
+FIGSHARE=/data/figshare BRATS=/data/BraTS2021_Training ./run_revision.sh
+# add validated Figshare brain masks (<slice id>.npy/.png from SynthStrip or HD-BET):
+FIGSHARE=... BRATS=... BRAIN_MASK_DIR=/data/figshare_brainmasks ./run_revision.sh
+```
+It runs the brain-mask diagnostic, the fixed-radius grid (15 cells) with the global and candidate scales on BraTS and on a patient-independent Figshare sample, optionally the validated-mask comparison, and `scripts/make_review_tables.py` (validation-optimised fixed radius vs adaptive scales on held-out test patients, size-stratified).
+
+Individual steps:
 ```bash
 # patient-level statistics, CIs, Holm-corrected ablations, MGAC on localised seeds, BraTS error analysis
 python scripts/stats_extended.py --figshare results/figshare --brats results/brats

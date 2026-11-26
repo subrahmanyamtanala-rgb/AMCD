@@ -38,6 +38,7 @@ ABLATIONS = {
 # v2 candidate-specific scale, each with and without MGAC / reconstruction.
 REVIEW = {
     "AMCD": {},                                                    # v1 as published
+    "F11": dict(adaptive_se=False, fixed_r_o=1, fixed_r_c=1),
     "F21": dict(adaptive_se=False, fixed_r_o=2, fixed_r_c=1),      # fixed radii = v1 modal values
     "F32": dict(adaptive_se=False, fixed_r_o=3, fixed_r_c=2),      # = A1
     "v1-noAsym": dict(use_asymmetry=False),                        # = A5
@@ -50,17 +51,31 @@ REVIEW = {
 }
 
 
-def _per_patient(it, k, seed=0):
-    """Patient-independent sample: k slices per patient (fixed seed)."""
+# Fixed-radius grid (--suite fixedgrid), orientation-independent scoring (no
+# asymmetry cue). The best cell is chosen on calibration patients only by
+# scripts/make_review_tables.py and compared with the adaptive scales on the
+# held-out test patients.
+FIXED_GRID = {f"G{ro}{rc}": dict(adaptive_se=False, fixed_r_o=ro, fixed_r_c=rc, use_asymmetry=False)
+              for ro in (1, 2, 3, 4, 6) for rc in (1, 2, 3)}
+FIXED_GRID["v1-noAsym"] = dict(use_asymmetry=False)
+FIXED_GRID["v2"] = dict(scale_source="candidate", use_asymmetry=False)
+
+
+def _per_patient(make_iter, k, seed=0):
+    """Patient-independent sample: k slices per patient (fixed seed).
+    Two passes so that only slice ids, not images, are held in memory."""
     from collections import defaultdict
     by = defaultdict(list)
-    for s in it:
-        by[s["patient"]].append(s)
+    for smp in make_iter():
+        by[smp["patient"]].append(smp["id"])
     rng = np.random.default_rng(seed)
+    keep = set()
     for p in sorted(by):
         lst = by[p]
-        for i in sorted(rng.choice(len(lst), size=min(k, len(lst)), replace=False)):
-            yield lst[i]
+        keep.update(lst[i] for i in rng.choice(len(lst), size=min(k, len(lst)), replace=False))
+    for smp in make_iter():
+        if smp["id"] in keep:
+            yield smp
 
 
 def _attach_brain_mask(it, mask_dir):
@@ -84,7 +99,7 @@ def _attach_brain_mask(it, mask_dir):
 def samples(args):
     it = _samples_raw(args)
     if args.per_patient:
-        it = _per_patient(it, args.per_patient)
+        it = _per_patient(lambda: _samples_raw(args), args.per_patient)
     if args.brain_mask_dir:
         it = _attach_brain_mask(it, args.brain_mask_dir)
     yield from it
@@ -110,7 +125,7 @@ def process(sample, methods, ablation, suite="v1"):
     gt = sample["mask"]
     base = dict(id=sample["id"], label=sample["label"], patient=sample["patient"],
                 has_tumour=int(sample["has_tumour"]), gt_area=int(gt.sum()))
-    table = REVIEW if suite == "review" else ABLATIONS
+    table = {"review": REVIEW, "fixedgrid": FIXED_GRID}.get(suite, ABLATIONS)
     names = list(table) if ablation else ["AMCD"]
     bm = sample.get("brain_mask")
     for name in names:
@@ -151,8 +166,8 @@ def main():
     ap.add_argument("--methods", nargs="*", default=None, help="subset of baselines")
     ap.add_argument("--no-ablation", action="store_true")
     ap.add_argument("--resume", action="store_true", help="append and skip already-processed slice IDs")
-    ap.add_argument("--suite", choices=["v1", "review"], default="v1",
-                    help="v1: original ablations A1-A5; review: F21/F32/v2 matrix")
+    ap.add_argument("--suite", choices=["v1", "review", "fixedgrid"], default="v1",
+                    help="v1: ablations A1-A5; review: F11/F21/F32/v2 matrix; fixedgrid: 15 fixed radii + v1/v2 (no asymmetry)")
     ap.add_argument("--per-patient", type=int, default=0,
                     help="patient-independent sample: k slices per patient")
     ap.add_argument("--brain-mask-dir", default="",
