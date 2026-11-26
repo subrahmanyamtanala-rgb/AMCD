@@ -61,6 +61,17 @@ FIXED_GRID["v1-noAsym"] = dict(use_asymmetry=False)
 FIXED_GRID["v2"] = dict(scale_source="candidate", use_asymmetry=False)
 
 
+# Extended grid (--suite scale2): larger fixed radii, because BraTS Dice was
+# still rising at r_o = 6, plus ORACLE per-slice radii r_o = round(alpha * R_eq)
+# from the reference tumour (upper bound on what any per-slice adaptive scale
+# could achieve; uses ground truth, so it is a diagnostic, never a method).
+SCALE2 = {f"G{ro}{rc}": dict(adaptive_se=False, fixed_r_o=ro, fixed_r_c=rc, use_asymmetry=False)
+          for ro in (6, 8, 10, 12, 16, 20) for rc in (1, 2)}
+for _a in (0.15, 0.25, 0.35, 0.5):
+    SCALE2[f"ORACLE{int(_a * 100):02d}"] = dict(adaptive_se=False, fixed_r_c=1, use_asymmetry=False,
+                                                 oracle_alpha=_a)
+
+
 def _per_patient(make_iter, k, seed=0):
     """Patient-independent sample: k slices per patient (fixed seed).
     Two passes so that only slice ids, not images, are held in memory."""
@@ -125,11 +136,15 @@ def process(sample, methods, ablation, suite="v1"):
     gt = sample["mask"]
     base = dict(id=sample["id"], label=sample["label"], patient=sample["patient"],
                 has_tumour=int(sample["has_tumour"]), gt_area=int(gt.sum()))
-    table = {"review": REVIEW, "fixedgrid": FIXED_GRID}.get(suite, ABLATIONS)
+    table = {"review": REVIEW, "fixedgrid": FIXED_GRID, "scale2": SCALE2}.get(suite, ABLATIONS)
     names = list(table) if ablation else ["AMCD"]
     bm = sample.get("brain_mask")
     for name in names:
-        cfg = AMCDConfig(skull_stripped=sk, **table[name])
+        kw = dict(table[name])
+        alpha = kw.pop("oracle_alpha", None)
+        if alpha is not None:  # oracle radius from the reference tumour size
+            kw["fixed_r_o"] = max(1, int(round(alpha * np.sqrt(max(gt.sum(), 1) / np.pi))))
+        cfg = AMCDConfig(skull_stripped=sk, **kw)
         r = amcd_segment(sample["image"], cfg, brain_mask=bm)
         m = all_metrics(r.raw_mask, gt, sample["spacing"])
         rows.append(dict(base, method=name, score=r.score, detected=int(r.detected),
@@ -166,8 +181,8 @@ def main():
     ap.add_argument("--methods", nargs="*", default=None, help="subset of baselines")
     ap.add_argument("--no-ablation", action="store_true")
     ap.add_argument("--resume", action="store_true", help="append and skip already-processed slice IDs")
-    ap.add_argument("--suite", choices=["v1", "review", "fixedgrid"], default="v1",
-                    help="v1: ablations A1-A5; review: F11/F21/F32/v2 matrix; fixedgrid: 15 fixed radii + v1/v2 (no asymmetry)")
+    ap.add_argument("--suite", choices=["v1", "review", "fixedgrid", "scale2"], default="v1",
+                    help="v1: ablations A1-A5; review: F11/F21/F32/v2 matrix; fixedgrid: 15 fixed radii + v1/v2 (no asymmetry); scale2: r_o 6-20 + oracle per-slice radii")
     ap.add_argument("--per-patient", type=int, default=0,
                     help="patient-independent sample: k slices per patient")
     ap.add_argument("--brain-mask-dir", default="",

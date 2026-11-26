@@ -56,6 +56,12 @@ FIGSHARE=... BRATS=... BRAIN_MASK_DIR=/data/figshare_brainmasks ./run_revision.s
 ```
 It runs the brain-mask diagnostic, the fixed-radius grid (15 cells) with the global and candidate scales on BraTS and on a patient-independent Figshare sample, optionally the validated-mask comparison, and `scripts/make_review_tables.py` (validation-optimised fixed radius vs adaptive scales on held-out test patients, size-stratified).
 
+**Round 3** (extended radii r_o 6–20 and oracle per-slice radii on BraTS; Figshare only with validated brain masks):
+```bash
+BRATS=/data/BraTS2021_Training ./run_revision2.sh
+```
+Results of round 2 are in `results/brats_grid`, `results/figshare_grid` and `results/figshare/brainmask_check/brainmask_check.csv`.
+
 Individual steps:
 ```bash
 # patient-level statistics, CIs, Holm-corrected ablations, MGAC on localised seeds, BraTS error analysis
