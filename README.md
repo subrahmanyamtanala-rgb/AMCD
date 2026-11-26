@@ -1,6 +1,6 @@
 # AMCD — Adaptive Morphological Contour Detection for brain-tumour segmentation
 
-[![DOI](https://zenodo.org/badge/DOI/zenodo.24560813.svg)](https://doi.org/10.5281/zenodo.24560813) · MIT licence
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24560813.svg)](https://doi.org/10.5281/zenodo.24560813) · MIT licence
 
 Code accompanying the manuscript *"Adaptive Morphological Contour Detection of Brain MR Images for Tumor Region Segmentation"*.
 
