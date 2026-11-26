@@ -4,6 +4,7 @@ title: "AMCD: Adaptive Morphological Contour Detection for brain-tumour segmenta
 version: 1.0.0
 date-released: 2026-11-26
 license: MIT
+doi: 10.5281/zenodo.24560813
 repository-code: "https://github.com/subrahmanyamtanala-rgb/AMCD"
 authors:
   - family-names: Tanala
