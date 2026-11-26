@@ -14,10 +14,9 @@ echo "== 1/3 BraTS: fixed radii r_o 6-20 and oracle per-slice radii"
 python scripts/run_experiments.py --dataset brats --root "$BRATS" --suite revision2 --methods NONE \
        --n-negative 0 --jobs "$JOBS" --resume --out results/brats_rev2
 
-echo "== 2/3 analysis: calibrated fixed radius vs oracle vs adaptive scales vs region growing"
-mkdir -p out/tables
-python scripts/analyse_scale2.py --grid results/brats_grid --scale2 results/brats_scale2 \
-       --main results/brats --tables out/tables
+echo "== 2/3 all scale-study tables and figures"
+mkdir -p out/tables out/figures
+python scripts/make_scale_paper.py --out-tables out/tables --out-figures out/figures
 
 if [[ -n "${FIGSHARE:-}" && -n "${BRAIN_MASK_DIR:-}" ]]; then
   echo "== 3/3 Figshare with validated brain masks (grid + scale2 + all baselines, 1 slice/patient)"
