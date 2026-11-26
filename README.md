@@ -1,0 +1,54 @@
+# AMCD — Adaptive Morphological Contour Detection for brain-tumour segmentation
+
+[![DOI](https://zenodo.org/badge/DOI/ZENODO_DOI.svg)](https://doi.org/ZENODO_DOI) · MIT licence
+
+Code accompanying the manuscript *"Adaptive Morphological Contour Detection of Brain MR Images for Tumor Region Segmentation"*.
+
+AMCD is a training-free pipeline: morphological skull stripping → Perona–Malik diffusion + CLAHE → **image-adaptive structuring-element scale from the pattern spectrum** → alternating sequential filtering by reconstruction → adaptive multi-level Otsu → multi-cue candidate scoring (detection) → **multi-scale morphological gradient** edge map → morphological geodesic active contour → post-processing.
+
+## Install
+```bash
+pip install -r requirements.txt
+```
+
+## Data (not redistributed)
+* **Figshare brain-tumour dataset** (Cheng et al., 2015) — 3064 T1c slices, `.mat` v7.3. Put all `*.mat` files under one folder (sub-folders are fine).
+* **BraTS 2021 training set** (or later) — one folder per case containing `*_flair.nii.gz` and `*_seg.nii.gz`.
+
+## Reproduce the paper
+```bash
+# 1) per-slice metrics (AMCD, 5 ablations, 6 baselines)
+python scripts/run_experiments.py --dataset figshare --root /data/figshare --out results/figshare
+python scripts/run_experiments.py --dataset brats --root /data/BraTS2021_Training --out results/brats --n-negative 1
+
+# 2) LaTeX tables
+python scripts/make_tables.py --figshare results/figshare --brats results/brats --tables out/tables
+
+# 3) result figures
+python scripts/make_figures.py --results results/figshare --dataset figshare --root /data/figshare --out out/figures
+python scripts/make_figures.py --results results/brats --dataset brats --root /data/BraTS2021_Training --out out/figures
+
+# 4) brain-mask diagnostic for failed Figshare slices
+python scripts/inspect_brain_masks.py --root /data/figshare --results results/figshare --out results/figshare/brainmask_check
+```
+Quick check on a few slices first: add `--limit 50`. Full Figshare (3064 slices × 12 methods) takes roughly 1–3 h on an 8-core CPU; use `--no-ablation` or `--methods` to cut it down.
+
+## Smoke test (no data needed)
+```bash
+python scripts/run_experiments.py --dataset synthetic --n 12 --out results/synthetic
+python scripts/illustrate_pipeline.py      # Fig. 2 & 3 (synthetic illustration only)
+python tests/test_pipeline.py
+```
+Synthetic-phantom numbers are a functional check, **not** results to report.
+
+## Notes
+* Segmentation metrics use the ungated mask (`raw_mask`); detection is evaluated separately from the candidate score on BraTS tumour/non-tumour slices, with τ calibrated on a 20 % patient-wise split.
+* Figshare has no pixel spacing in the files → HD95/ASSD are in pixels. BraTS is 1 mm isotropic → mm.
+* Figshare contains axial, coronal and sagittal slices; the hemispheric-asymmetry cue is weak on non-axial views (ablation A5 measures its effect).
+* All parameters are in `amcd/segment.py::AMCDConfig`.
+
+## Included results
+`results/brats/per_slice.csv` (1251 tumour + 1225 tumour-free FLAIR slices) and `results/figshare/per_slice.csv` (systematic 105-slice sample) hold the per-slice metrics behind the manuscript tables. Only derived metrics are included; the images themselves must be obtained from their providers.
+
+## Citation
+See `CITATION.cff`. Please cite the archived release (Zenodo DOI above) and the accompanying article once published.

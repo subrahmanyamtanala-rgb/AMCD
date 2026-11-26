@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Run AMCD, its ablations and the classical baselines on a dataset and
+write per-slice metrics to <out>/per_slice.csv.
+
+Examples
+--------
+python scripts/run_experiments.py --dataset figshare --root /data/figshare --out results/figshare
+python scripts/run_experiments.py --dataset brats --root /data/BraTS2021_Training --out results/brats --n-negative 1
+python scripts/run_experiments.py --dataset synthetic --n 20 --out results/synthetic   # smoke test only
+"""
+import argparse
+import csv
+import os
+import sys
+import time
+import warnings
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from amcd import AMCDConfig, amcd_segment, all_metrics, BASELINES  # noqa: E402
+from amcd.datasets import iter_figshare, iter_brats, synthetic_phantom  # noqa: E402
+
+warnings.filterwarnings("ignore")
+
+ABLATIONS = {
+    "AMCD": {},
+    "A1-fixedSE": dict(adaptive_se=False),
+    "A2-noRecon": dict(reconstruction=False),
+    "A3-noRefine": dict(refine="none"),
+    "A4-singleGrad": dict(multiscale_gradient=False),
+    "A5-noAsym": dict(use_asymmetry=False),
+}
+
+
+def samples(args):
+    if args.dataset == "figshare":
+        yield from iter_figshare(args.root)
+    elif args.dataset == "brats":
+        yield from iter_brats(args.root, modality=args.modality, slices=args.slices,
+                              n_negative=args.n_negative)
+    else:
+        for s in range(args.n):
+            img, gt = synthetic_phantom(256, seed=s, tumour=(s % 4 != 3))
+            yield dict(id=f"syn{s:03d}", image=img, mask=gt, label="synthetic",
+                       patient=f"syn{s:03d}", spacing=(1.0, 1.0),
+                       skull_stripped=False, has_tumour=bool(gt.any()))
+
+
+def process(sample, methods, ablation):
+    rows = []
+    sk = sample["skull_stripped"]
+    gt = sample["mask"]
+    base = dict(id=sample["id"], label=sample["label"], patient=sample["patient"],
+                has_tumour=int(sample["has_tumour"]), gt_area=int(gt.sum()))
+    names = list(ABLATIONS) if ablation else ["AMCD"]
+    for name in names:
+        cfg = AMCDConfig(skull_stripped=sk, **ABLATIONS[name])
+        r = amcd_segment(sample["image"], cfg)
+        m = all_metrics(r.raw_mask, gt, sample["spacing"])
+        rows.append(dict(base, method=name, score=r.score, detected=int(r.detected),
+                         r_star=r.r_star, r_o=r.r_o, r_c=r.r_c, runtime=r.runtime_s, **m))
+    for name, fn in BASELINES.items():
+        if methods and name not in methods:
+            continue
+        t0 = time.perf_counter()
+        try:
+            pred = fn(sample["image"], skull_stripped=sk)
+        except Exception as e:  # keep the run going; record failure
+            print(f"[warn] {name} failed on {sample['id']}: {e}", file=sys.stderr)
+            pred = np.zeros_like(gt)
+        dt = time.perf_counter() - t0
+        m = all_metrics(pred, gt, sample["spacing"])
+        rows.append(dict(base, method=name, score=np.nan, detected=int(pred.any()),
+                         r_star=np.nan, r_o=np.nan, r_c=np.nan, runtime=dt, **m))
+    return rows
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dataset", choices=["figshare", "brats", "synthetic"], required=True)
+    ap.add_argument("--root", default="")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--modality", default="flair")
+    ap.add_argument("--slices", default="max", choices=["max", "all"])
+    ap.add_argument("--n-negative", type=int, default=1)
+    ap.add_argument("--n", type=int, default=20, help="synthetic only")
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--stride", type=int, default=1, help="take every k-th slice (e.g. for stratified pilots)")
+    ap.add_argument("--methods", nargs="*", default=None, help="subset of baselines")
+    ap.add_argument("--no-ablation", action="store_true")
+    ap.add_argument("--resume", action="store_true", help="append and skip already-processed slice IDs")
+    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    args = ap.parse_args()
+    os.makedirs(args.out, exist_ok=True)
+    path = os.path.join(args.out, "per_slice.csv")
+    done_ids = set()
+    existing_fields = None
+    if args.resume and os.path.exists(path) and os.path.getsize(path) > 0:
+        with open(path, "r", newline="") as rfh:
+            rd = csv.DictReader(rfh)
+            existing_fields = rd.fieldnames
+            for row in rd:
+                done_ids.add(row["id"])
+        fh = open(path, "a", newline="")
+        writer = csv.DictWriter(fh, fieldnames=existing_fields) if existing_fields else None
+    else:
+        fh = open(path, "w", newline="")
+        writer = None
+    n = 0
+    t0 = time.time()
+    max_pending = max(4, 2 * args.jobs)
+    with ProcessPoolExecutor(max_workers=args.jobs) as ex:
+        pending = set()
+        submitted = 0
+        for k, s in enumerate(samples(args)):
+            if args.stride > 1 and (k % args.stride) != 0:
+                continue
+            if args.limit and submitted >= args.limit:
+                break
+            submitted += 1
+            if s["id"] in done_ids:
+                continue
+            pending.add(ex.submit(process, s, args.methods, not args.no_ablation))
+            if len(pending) >= max_pending:
+                done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                for f in done:
+                    for row in f.result():
+                        if writer is None:
+                            writer = csv.DictWriter(fh, fieldnames=list(row))
+                            writer.writeheader()
+                        writer.writerow(row)
+                    fh.flush()
+                    n += 1
+                    if n % 50 == 0:
+                        print(f"{n} slices done ({time.time() - t0:.0f} s)", flush=True)
+        while pending:
+            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            for f in done:
+                for row in f.result():
+                    if writer is None:
+                        writer = csv.DictWriter(fh, fieldnames=list(row))
+                        writer.writeheader()
+                    writer.writerow(row)
+                fh.flush()
+                n += 1
+                if n % 50 == 0:
+                    print(f"{n} slices done ({time.time() - t0:.0f} s)", flush=True)
+    fh.close()
+    print(f"wrote {path} ({n} new slices, {len(done_ids)} skipped, {time.time() - t0:.0f} s)")
+
+
+if __name__ == "__main__":
+    main()

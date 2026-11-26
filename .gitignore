@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
+# raw datasets are not redistributed
+data/
+*.mat
+*.nii
+*.nii.gz
+results/*/brainmask_check/
+out/

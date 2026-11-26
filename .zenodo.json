@@ -1,0 +1,15 @@
+{
+  "title": "AMCD: Adaptive Morphological Contour Detection for brain-tumour segmentation in MR images",
+  "upload_type": "software",
+  "description": "Training-free pipeline for tumour detection and region segmentation in 2-D brain MR slices: morphological skull stripping, Perona-Malik diffusion and CLAHE, pattern-spectrum structuring-element scale, alternating sequential filtering by reconstruction, adaptive multi-level Otsu, five-cue candidate scoring, multi-scale morphological gradient and morphological geodesic active contour. Includes six classical baselines, ablations, metrics, experiment and table/figure scripts, and per-slice results on the Figshare (Cheng et al., 2015) and BraTS 2021 datasets. Code accompanying the manuscript 'Adaptive Morphological Contour Detection of Brain MR Images for Tumor Region Segmentation'.",
+  "creators": [
+    {
+      "name": "Tanala, Subrahmanyam",
+      "affiliation": "Anil Neerukonda Institute of Technology and Sciences (ANITS), Visakhapatnam, India",
+      "orcid": "0009-0003-7760-0522"
+    }
+  ],
+  "license": "MIT",
+  "keywords": ["brain tumour segmentation", "mathematical morphology", "pattern spectrum", "morphological reconstruction", "geodesic active contour", "MRI"],
+  "access_right": "open"
+}
