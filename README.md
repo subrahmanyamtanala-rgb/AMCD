@@ -47,6 +47,16 @@ Synthetic-phantom numbers are a functional check, **not** results to report.
 * Figshare contains axial, coronal and sagittal slices; the hemispheric-asymmetry cue is weak on non-axial views (ablation A5 measures its effect).
 * All parameters are in `amcd/segment.py::AMCDConfig`.
 
+## Scale study (current manuscript)
+*"How Much Does Morphological Scale Adaptation Help? Training-Free Brain Tumour Segmentation in MR Images"*
+
+Every table and figure of the scale-study manuscript is regenerated from the released per-slice results:
+```bash
+python scripts/make_scale_paper.py --out-tables out/tables --out-figures out/figures
+```
+Inputs: `results/brats` (v1 + baselines), `results/brats_grid` (`--suite fixedgrid`), `results/brats_rev2` (`--suite revision2`: r_o 6–20 and oracle radii), plus `results/figshare_grid` and the brain-mask check for the Figshare limitation.
+Calibrated configuration: `AMCDConfig(adaptive_se=False, fixed_r_o=8, fixed_r_c=1, use_asymmetry=False)`, chosen on the 20% calibration patients (MD5 hash split).
+
 ## Revision experiments (review response)
 **One command for everything that needs the images** (resumable; ~6–7 h on a 2-core laptop):
 ```bash

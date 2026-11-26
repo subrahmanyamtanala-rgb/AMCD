@@ -21,6 +21,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from amcd import AMCDConfig, amcd_segment, all_metrics, BASELINES  # noqa: E402
 from amcd.datasets import iter_figshare, iter_brats, synthetic_phantom  # noqa: E402
+from amcd.adaptive_se import derive_radii  # noqa: E402
 
 warnings.filterwarnings("ignore")
 
@@ -70,6 +71,14 @@ SCALE2 = {f"G{ro}{rc}": dict(adaptive_se=False, fixed_r_o=ro, fixed_r_c=rc, use_
 for _a in (0.15, 0.25, 0.35, 0.5):
     SCALE2[f"ORACLE{int(_a * 100):02d}"] = dict(adaptive_se=False, fixed_r_c=1, use_asymmetry=False,
                                                  oracle_alpha=_a)
+
+
+# Revision-2 suite (--suite revision2), used for the published scale study:
+# fixed r_o = 6..20 with r_c = 1, plus three oracle rules from each slice's
+# ground-truth equivalent radius r_eq = sqrt(|GT| / pi) (added in process()).
+REVISION2_RADII = (6, 8, 10, 12, 14, 16, 18, 20)
+REVISION2 = {f"R{ro:02d}": dict(adaptive_se=False, fixed_r_o=ro, fixed_r_c=1, use_asymmetry=False)
+             for ro in REVISION2_RADII}
 
 
 def _per_patient(make_iter, k, seed=0):
@@ -136,7 +145,8 @@ def process(sample, methods, ablation, suite="v1"):
     gt = sample["mask"]
     base = dict(id=sample["id"], label=sample["label"], patient=sample["patient"],
                 has_tumour=int(sample["has_tumour"]), gt_area=int(gt.sum()))
-    table = {"review": REVIEW, "fixedgrid": FIXED_GRID, "scale2": SCALE2}.get(suite, ABLATIONS)
+    table = {"review": REVIEW, "fixedgrid": FIXED_GRID, "scale2": SCALE2,
+             "revision2": REVISION2}.get(suite, ABLATIONS)
     names = list(table) if ablation else ["AMCD"]
     bm = sample.get("brain_mask")
     for name in names:
@@ -150,6 +160,21 @@ def process(sample, methods, ablation, suite="v1"):
         rows.append(dict(base, method=name, score=r.score, detected=int(r.detected),
                          r_star=r.r_star, r_o=r.r_o, r_c=r.r_c, r_cand=r.r_cand,
                          runtime=r.runtime_s, **m))
+    if suite == "revision2" and ablation and gt.any():
+        h = max(sample["image"].shape)
+        r_eq = float(np.sqrt(gt.sum() / np.pi))
+        ro_drv, rc_drv = derive_radii(r_eq, h)
+        oracle_cfgs = {
+            "Oracle-derive": dict(adaptive_se=False, fixed_r_o=ro_drv, fixed_r_c=rc_drv, use_asymmetry=False),
+            "Oracle-half": dict(adaptive_se=False, fixed_r_o=max(2, int(round(0.5 * r_eq))), fixed_r_c=1, use_asymmetry=False),
+            "Oracle-quarter": dict(adaptive_se=False, fixed_r_o=max(2, int(round(0.25 * r_eq))), fixed_r_c=1, use_asymmetry=False),
+        }
+        for name, kw in oracle_cfgs.items():
+            r = amcd_segment(sample["image"], AMCDConfig(skull_stripped=sk, **kw), brain_mask=bm)
+            m = all_metrics(r.raw_mask, gt, sample["spacing"])
+            rows.append(dict(base, method=name, score=r.score, detected=int(r.detected),
+                             r_star=r_eq, r_o=r.r_o, r_c=r.r_c, r_cand=r.r_cand,
+                             runtime=r.runtime_s, **m))
     for name, fn in BASELINES.items():
         if methods and name not in methods:
             continue
@@ -181,7 +206,7 @@ def main():
     ap.add_argument("--methods", nargs="*", default=None, help="subset of baselines")
     ap.add_argument("--no-ablation", action="store_true")
     ap.add_argument("--resume", action="store_true", help="append and skip already-processed slice IDs")
-    ap.add_argument("--suite", choices=["v1", "review", "fixedgrid", "scale2"], default="v1",
+    ap.add_argument("--suite", choices=["v1", "review", "fixedgrid", "scale2", "revision2"], default="v1",
                     help="v1: ablations A1-A5; review: F11/F21/F32/v2 matrix; fixedgrid: 15 fixed radii + v1/v2 (no asymmetry); scale2: r_o 6-20 + oracle per-slice radii")
     ap.add_argument("--per-patient", type=int, default=0,
                     help="patient-independent sample: k slices per patient")

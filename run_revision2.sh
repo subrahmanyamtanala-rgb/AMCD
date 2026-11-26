@@ -11,8 +11,8 @@ JOBS="${JOBS:-2}"
 cd "$(dirname "$0")"
 
 echo "== 1/3 BraTS: fixed radii r_o 6-20 and oracle per-slice radii"
-python scripts/run_experiments.py --dataset brats --root "$BRATS" --suite scale2 --methods NONE \
-       --n-negative 0 --jobs "$JOBS" --resume --out results/brats_scale2
+python scripts/run_experiments.py --dataset brats --root "$BRATS" --suite revision2 --methods NONE \
+       --n-negative 0 --jobs "$JOBS" --resume --out results/brats_rev2
 
 echo "== 2/3 analysis: calibrated fixed radius vs oracle vs adaptive scales vs region growing"
 mkdir -p out/tables
