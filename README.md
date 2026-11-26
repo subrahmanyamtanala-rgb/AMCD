@@ -47,8 +47,23 @@ Synthetic-phantom numbers are a functional check, **not** results to report.
 * Figshare contains axial, coronal and sagittal slices; the hemispheric-asymmetry cue is weak on non-axial views (ablation A5 measures its effect).
 * All parameters are in `amcd/segment.py::AMCDConfig`.
 
+## Revision experiments (review response)
+```bash
+# patient-level statistics, CIs, Holm-corrected ablations, MGAC on localised seeds, BraTS error analysis
+python scripts/stats_extended.py --figshare results/figshare --brats results/brats
+
+# ablation matrix: fixed (2,1) and (3,2) radii, no-asymmetry, AMCD v2 (candidate-specific scale) and its ablations
+python scripts/run_experiments.py --dataset brats --root /data/BraTS2021_Training --suite review --out results/brats_review
+python scripts/run_experiments.py --dataset figshare --root /data/figshare --suite review --per-patient 1 --out results/figshare_review
+
+# same, with brain masks from a validated skull-stripping tool saved as <slice id>.npy / .png
+python scripts/run_experiments.py --dataset figshare --root /data/figshare --suite review --per-patient 1 \
+       --brain-mask-dir /data/figshare_brainmasks --out results/figshare_review_extmask
+```
+`AMCDConfig(scale_source="candidate")` enables AMCD v2: the scale is the binary granulometry of the selected candidate, which sets the contour band, gradient scales and iteration budget. On synthetic phantoms it tracks lesion size (Spearman 0.72 vs -0.26 for the global scale); it has **not** yet been evaluated on clinical data.
+
 ## Included results
-`results/brats/per_slice.csv` (1251 tumour + 1225 tumour-free FLAIR slices) and `results/figshare/per_slice.csv` (systematic 105-slice sample) hold the per-slice metrics behind the manuscript tables. Only derived metrics are included; the images themselves must be obtained from their providers.
+`results/brats/per_slice.csv` (1251 tumour + 1225 tumour-free FLAIR slices) and `results/figshare/per_slice.csv` (systematic 103-slice sample: files 1, 31, …, 3061; `per_slice_incl_pilot.csv` additionally contains development slices 2 and 3, excluded from the paper) hold the per-slice metrics behind the manuscript tables. Only derived metrics are included; the images themselves must be obtained from their providers.
 
 ## Citation
 See `CITATION.cff`. Please cite the archived release (Zenodo DOI above) and the accompanying article once published.

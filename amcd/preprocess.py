@@ -97,10 +97,17 @@ def enhance(img, mask, clip_limit=0.01):
     return out
 
 
-def preprocess(img, skull_stripped=False, diffusion_iter=10, use_clahe=True):
-    """Full pre-processing chain. Returns (enhanced image, brain mask)."""
+def preprocess(img, skull_stripped=False, diffusion_iter=10, use_clahe=True, brain_mask=None):
+    """Full pre-processing chain. Returns (enhanced image, brain mask).
+    brain_mask: optional externally computed brain mask (e.g. from a validated
+    skull-stripping tool); when given it replaces the morphological stripping."""
     x = normalise(img)
-    brain = skull_strip(x, skull_stripped=skull_stripped)
+    if brain_mask is not None:
+        brain = np.asarray(brain_mask, dtype=bool)
+        if brain.shape != x.shape:
+            raise ValueError("brain_mask shape %s != image shape %s" % (brain.shape, x.shape))
+    else:
+        brain = skull_strip(x, skull_stripped=skull_stripped)
     x = normalise(img, brain)
     x = np.where(brain, x, 0.0)
     x = anisotropic_diffusion(x, brain, n_iter=diffusion_iter)

@@ -19,7 +19,7 @@ from scipy import ndimage as ndi
 from skimage import filters, measure, morphology, segmentation
 
 from .preprocess import preprocess
-from .adaptive_se import (_disk, adaptive_radius, derive_radii,
+from .adaptive_se import (_disk, adaptive_radius, derive_radii, candidate_radius,
                           opening_by_reconstruction, closing_by_reconstruction)
 
 
@@ -40,6 +40,8 @@ class AMCDConfig:
     det_threshold: float = 0.70
     smoothing: int = 1
     max_iter: int = 200
+    # --- AMCD v2 options (defaults reproduce v1) ---
+    scale_source: str = "global"      # "global" (v1: bright-map spectrum) | "candidate" (v2)
 
 
 @dataclass
@@ -54,6 +56,7 @@ class AMCDResult:
     runtime_s: float
     stages: dict = field(default_factory=dict)
     raw_mask: np.ndarray = None   # segmentation before the detection gate
+    r_cand: float = float("nan")  # v2 candidate-specific scale
 
 
 def _multiscale_gradient(J, mask, radii, use_ms=True):
@@ -129,11 +132,12 @@ def _score_regions(J, cand, brain, cfg):
     return scored[0][1], float(scored[0][0]), lab, scored
 
 
-def amcd_segment(img, cfg: AMCDConfig = None, keep_stages=False):
+def amcd_segment(img, cfg: AMCDConfig = None, keep_stages=False, brain_mask=None):
     cfg = cfg or AMCDConfig()
     t0 = time.perf_counter()
     h = max(img.shape)
-    X, brain = preprocess(img, cfg.skull_stripped, cfg.diffusion_iter, cfg.use_clahe)
+    X, brain = preprocess(img, cfg.skull_stripped, cfg.diffusion_iter, cfg.use_clahe,
+                          brain_mask=brain_mask)
     if not brain.any():
         res_mask = np.zeros_like(brain)
         return AMCDResult(res_mask, False, 0.0, [], float("nan"), 0, 0,
@@ -174,10 +178,19 @@ def amcd_segment(img, cfg: AMCDConfig = None, keep_stages=False):
     seed = lab == best
 
     # --- 6-7. contour refinement
-    if cfg.refine == "mgac":
-        G = _multiscale_gradient(J, brain, [1, max(1, r_o // 2), r_o], cfg.multiscale_gradient)
-        g = _edge_stopping(G, brain)
+    r_cand = float("nan")
+    if cfg.scale_source == "candidate":
+        # v2: scale of the selected lesion itself sets the refinement geometry
+        r_cand, _, _ = candidate_radius(seed)
+        rc = max(1.0, r_cand)
+        grad_radii = [1, max(1, int(round(rc / 4))), max(1, int(round(rc / 2)))]
+        d = int(np.clip(round(rc / 3), r_c + 3, max(r_c + 3, h // 16)))
+    else:
+        grad_radii = [1, max(1, r_o // 2), r_o]
         d = r_c + 3
+    if cfg.refine == "mgac":
+        G = _multiscale_gradient(J, brain, grad_radii, cfg.multiscale_gradient)
+        g = _edge_stopping(G, brain)
         init = ndi.binary_dilation(seed, structure=morphology.disk(d)) & brain
         n_iter = int(np.clip(4 * d + 20, 20, cfg.max_iter))
         thr_g = float(np.percentile(g[brain], 40))
@@ -213,8 +226,10 @@ def amcd_segment(img, cfg: AMCDConfig = None, keep_stages=False):
     contours = measure.find_contours(final.astype(float), 0.5) if final.any() else []
     if keep_stages:
         stages.update(seed=seed, final_before_det=ref, scored=scored)
+    if keep_stages:
+        stages.update(grad_radii=grad_radii, band=d)
     return AMCDResult(final, bool(detected), score, contours, r_star, r_o, r_c,
-                      time.perf_counter() - t0, stages, raw_mask=ref)
+                      time.perf_counter() - t0, stages, raw_mask=ref, r_cand=r_cand)
 
 
 def config_dict(cfg):

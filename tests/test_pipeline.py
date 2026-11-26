@@ -58,6 +58,17 @@ def test_pattern_spectrum_early_stop():
     assert np.array_equal(r1, r2) and np.allclose(ps1, ps2, atol=1e-12)
 
 
+def test_v2_candidate_scale_tracks_size():
+    """v2 candidate granulometry must increase with lesion size."""
+    from scipy.stats import spearmanr
+    req, rc = [], []
+    for sc in (0.6, 0.8, 1.0, 1.2, 1.5):
+        img, gt = synthetic_phantom(256, seed=1, lesion_scale=sc)
+        r = amcd_segment(img, AMCDConfig(scale_source="candidate", use_asymmetry=False))
+        req.append(np.sqrt(gt.sum() / np.pi)); rc.append(r.r_cand)
+    assert spearmanr(req, rc).correlation > 0.6
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

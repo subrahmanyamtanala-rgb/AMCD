@@ -21,8 +21,8 @@ def _pick(bw, X, brain, min_frac=0.002):
     return lab == best if best is not None else np.zeros_like(bw)
 
 
-def otsu_morph(img, skull_stripped=False, r=3):
-    X, brain = preprocess(img, skull_stripped)
+def otsu_morph(img, skull_stripped=False, brain_mask=None, r=3):
+    X, brain = preprocess(img, skull_stripped, brain_mask=brain_mask)
     t = filters.threshold_otsu(X[brain])
     bw = ndi.binary_opening(X > t, structure=morphology.disk(r))
     bw = ndi.binary_fill_holes(ndi.binary_closing(bw, structure=morphology.disk(r)))
@@ -33,8 +33,8 @@ def otsu_morph(img, skull_stripped=False, r=3):
     return _pick(ndi.binary_fill_holes(bw), X, brain)
 
 
-def kmeans_seg(img, skull_stripped=False, k=4, seed=0):
-    X, brain = preprocess(img, skull_stripped)
+def kmeans_seg(img, skull_stripped=False, brain_mask=None, k=4, seed=0):
+    X, brain = preprocess(img, skull_stripped, brain_mask=brain_mask)
     v = X[brain].reshape(-1, 1)
     km = KMeans(n_clusters=k, n_init=4, random_state=seed).fit(v)
     top = int(np.argmax(km.cluster_centers_.ravel()))
@@ -44,8 +44,8 @@ def kmeans_seg(img, skull_stripped=False, k=4, seed=0):
     return _pick(bw, X, brain)
 
 
-def fcm_seg(img, skull_stripped=False, c=4, m=2.0, n_iter=60, seed=0):
-    X, brain = preprocess(img, skull_stripped)
+def fcm_seg(img, skull_stripped=False, brain_mask=None, c=4, m=2.0, n_iter=60, seed=0):
+    X, brain = preprocess(img, skull_stripped, brain_mask=brain_mask)
     v = X[brain].ravel()
     rng = np.random.default_rng(seed)
     centers = np.sort(rng.choice(v, c, replace=False))
@@ -66,8 +66,8 @@ def fcm_seg(img, skull_stripped=False, c=4, m=2.0, n_iter=60, seed=0):
     return _pick(bw, X, brain)
 
 
-def chan_vese_seg(img, skull_stripped=False, n_iter=150):
-    X, brain = preprocess(img, skull_stripped)
+def chan_vese_seg(img, skull_stripped=False, brain_mask=None, n_iter=150):
+    X, brain = preprocess(img, skull_stripped, brain_mask=brain_mask)
     X0 = np.where(brain, X, X[brain].mean())  # neutral fill keeps background out of the fit
     ls = segmentation.morphological_chan_vese(X0, n_iter, init_level_set="checkerboard",
                                               smoothing=2)
@@ -84,8 +84,8 @@ def chan_vese_seg(img, skull_stripped=False, n_iter=150):
     return _pick(ndi.binary_fill_holes(ls2 & ls), X, brain)
 
 
-def watershed_seg(img, skull_stripped=False):
-    X, brain = preprocess(img, skull_stripped)
+def watershed_seg(img, skull_stripped=False, brain_mask=None):
+    X, brain = preprocess(img, skull_stripped, brain_mask=brain_mask)
     grad = filters.sobel(X)
     t = filters.threshold_multiotsu(X[brain], classes=3)
     markers = np.zeros(X.shape, int)
@@ -96,8 +96,8 @@ def watershed_seg(img, skull_stripped=False):
     return _pick(ws == 2, X, brain)
 
 
-def region_growing(img, skull_stripped=False, tol=None):
-    X, brain = preprocess(img, skull_stripped)
+def region_growing(img, skull_stripped=False, brain_mask=None, tol=None):
+    X, brain = preprocess(img, skull_stripped, brain_mask=brain_mask)
     sm = filters.gaussian(X, 2)
     seed = np.unravel_index(np.argmax(np.where(brain, sm, -1)), X.shape)
     tol = tol if tol is not None else 1.5 * X[brain].std()

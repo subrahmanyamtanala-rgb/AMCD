@@ -33,8 +33,64 @@ ABLATIONS = {
     "A5-noAsym": dict(use_asymmetry=False),
 }
 
+# Review-response ablation matrix (--suite review). Isolates (i) per-slice
+# adaptation vs. simply smaller radii, (ii) the asymmetry cue, and (iii) the
+# v2 candidate-specific scale, each with and without MGAC / reconstruction.
+REVIEW = {
+    "AMCD": {},                                                    # v1 as published
+    "F21": dict(adaptive_se=False, fixed_r_o=2, fixed_r_c=1),      # fixed radii = v1 modal values
+    "F32": dict(adaptive_se=False, fixed_r_o=3, fixed_r_c=2),      # = A1
+    "v1-noAsym": dict(use_asymmetry=False),                        # = A5
+    "F21-noAsym": dict(adaptive_se=False, fixed_r_o=2, fixed_r_c=1, use_asymmetry=False),
+    "v2": dict(scale_source="candidate", use_asymmetry=False),
+    "v2-asym": dict(scale_source="candidate"),
+    "v2-noMGAC": dict(scale_source="candidate", use_asymmetry=False, refine="none"),
+    "v2-noRecon": dict(scale_source="candidate", use_asymmetry=False, reconstruction=False),
+    "v2-singleGrad": dict(scale_source="candidate", use_asymmetry=False, multiscale_gradient=False),
+}
+
+
+def _per_patient(it, k, seed=0):
+    """Patient-independent sample: k slices per patient (fixed seed)."""
+    from collections import defaultdict
+    by = defaultdict(list)
+    for s in it:
+        by[s["patient"]].append(s)
+    rng = np.random.default_rng(seed)
+    for p in sorted(by):
+        lst = by[p]
+        for i in sorted(rng.choice(len(lst), size=min(k, len(lst)), replace=False)):
+            yield lst[i]
+
+
+def _attach_brain_mask(it, mask_dir):
+    """Attach external brain masks saved as <slice id stem>.npy or .png."""
+    for s in it:
+        stem = os.path.splitext(s["id"])[0]
+        for ext in (".npy", ".png"):
+            f = os.path.join(mask_dir, stem + ext)
+            if os.path.exists(f):
+                if ext == ".npy":
+                    s["brain_mask"] = np.load(f).astype(bool)
+                else:
+                    from skimage import io
+                    s["brain_mask"] = io.imread(f) > 0
+                break
+        else:
+            print(f"[warn] no external brain mask for {s['id']}; using morphological stripping", file=sys.stderr)
+        yield s
+
 
 def samples(args):
+    it = _samples_raw(args)
+    if args.per_patient:
+        it = _per_patient(it, args.per_patient)
+    if args.brain_mask_dir:
+        it = _attach_brain_mask(it, args.brain_mask_dir)
+    yield from it
+
+
+def _samples_raw(args):
     if args.dataset == "figshare":
         yield from iter_figshare(args.root)
     elif args.dataset == "brats":
@@ -48,32 +104,36 @@ def samples(args):
                        skull_stripped=False, has_tumour=bool(gt.any()))
 
 
-def process(sample, methods, ablation):
+def process(sample, methods, ablation, suite="v1"):
     rows = []
     sk = sample["skull_stripped"]
     gt = sample["mask"]
     base = dict(id=sample["id"], label=sample["label"], patient=sample["patient"],
                 has_tumour=int(sample["has_tumour"]), gt_area=int(gt.sum()))
-    names = list(ABLATIONS) if ablation else ["AMCD"]
+    table = REVIEW if suite == "review" else ABLATIONS
+    names = list(table) if ablation else ["AMCD"]
+    bm = sample.get("brain_mask")
     for name in names:
-        cfg = AMCDConfig(skull_stripped=sk, **ABLATIONS[name])
-        r = amcd_segment(sample["image"], cfg)
+        cfg = AMCDConfig(skull_stripped=sk, **table[name])
+        r = amcd_segment(sample["image"], cfg, brain_mask=bm)
         m = all_metrics(r.raw_mask, gt, sample["spacing"])
         rows.append(dict(base, method=name, score=r.score, detected=int(r.detected),
-                         r_star=r.r_star, r_o=r.r_o, r_c=r.r_c, runtime=r.runtime_s, **m))
+                         r_star=r.r_star, r_o=r.r_o, r_c=r.r_c, r_cand=r.r_cand,
+                         runtime=r.runtime_s, **m))
     for name, fn in BASELINES.items():
         if methods and name not in methods:
             continue
         t0 = time.perf_counter()
         try:
-            pred = fn(sample["image"], skull_stripped=sk)
+            pred = fn(sample["image"], skull_stripped=sk, brain_mask=bm)
         except Exception as e:  # keep the run going; record failure
             print(f"[warn] {name} failed on {sample['id']}: {e}", file=sys.stderr)
             pred = np.zeros_like(gt)
         dt = time.perf_counter() - t0
         m = all_metrics(pred, gt, sample["spacing"])
         rows.append(dict(base, method=name, score=np.nan, detected=int(pred.any()),
-                         r_star=np.nan, r_o=np.nan, r_c=np.nan, runtime=dt, **m))
+                         r_star=np.nan, r_o=np.nan, r_c=np.nan, r_cand=np.nan,
+                         runtime=dt, **m))
     return rows
 
 
@@ -91,6 +151,12 @@ def main():
     ap.add_argument("--methods", nargs="*", default=None, help="subset of baselines")
     ap.add_argument("--no-ablation", action="store_true")
     ap.add_argument("--resume", action="store_true", help="append and skip already-processed slice IDs")
+    ap.add_argument("--suite", choices=["v1", "review"], default="v1",
+                    help="v1: original ablations A1-A5; review: F21/F32/v2 matrix")
+    ap.add_argument("--per-patient", type=int, default=0,
+                    help="patient-independent sample: k slices per patient")
+    ap.add_argument("--brain-mask-dir", default="",
+                    help="folder of external brain masks <id>.npy/.png (e.g. from SynthStrip/HD-BET)")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
@@ -122,7 +188,7 @@ def main():
             submitted += 1
             if s["id"] in done_ids:
                 continue
-            pending.add(ex.submit(process, s, args.methods, not args.no_ablation))
+            pending.add(ex.submit(process, s, args.methods, not args.no_ablation, args.suite))
             if len(pending) >= max_pending:
                 done, pending = wait(pending, return_when=FIRST_COMPLETED)
                 for f in done:

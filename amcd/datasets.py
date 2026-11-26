@@ -75,7 +75,7 @@ def iter_brats(root, modality="flair", slices="max", min_area=100,
                            skull_stripped=True, has_tumour=False)
 
 
-def synthetic_phantom(n=256, seed=0, tumour=True, skull=True, noise=0.04):
+def synthetic_phantom(n=256, seed=0, tumour=True, skull=True, noise=0.04, lesion_scale=1.0):
     """Synthetic axial-like slice: skull ring, CSF, GM/WM texture, an
     irregular hyperintense lesion, smooth bias field and Rician noise."""
     rng = np.random.default_rng(seed)
@@ -101,7 +101,7 @@ def synthetic_phantom(n=256, seed=0, tumour=True, skull=True, noise=0.04):
     if tumour:
         cx, cy = rng.uniform(0.08, 0.18) * rng.choice([-1, 1]), rng.uniform(-0.15, 0.15)
         th = np.arctan2(yy - cy, xx - cx)
-        rad = 0.085 * (1 + 0.18 * np.sin(3 * th + rng.uniform(0, 6)) + 0.10 * np.sin(5 * th))
+        rad = 0.085 * lesion_scale * (1 + 0.18 * np.sin(3 * th + rng.uniform(0, 6)) + 0.10 * np.sin(5 * th))
         dist = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
         gt = dist < rad
         edema = dist < rad * 1.35

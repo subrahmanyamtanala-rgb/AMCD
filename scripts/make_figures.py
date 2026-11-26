@@ -56,8 +56,13 @@ def rstar_plot(df, out, tag):
     plt.close(fig)
 
 
-def roc_plot(df, out):
+def roc_plot(df, out, calib_frac=0.2):
+    """ROC on the same test patients as the detection table (patients not in
+    the 20% calibration split), so the AUC matches Table 'tab:detection'."""
+    import hashlib
     a = df[df.method == "AMCD"]
+    h = a.patient.apply(lambda p: int(hashlib.md5(str(p).encode()).hexdigest(), 16) % 100)
+    a = a[h >= calib_frac * 100]
     if a.has_tumour.nunique() < 2:
         return
     fpr, tpr, _ = roc_curve(a.has_tumour, a.score)
