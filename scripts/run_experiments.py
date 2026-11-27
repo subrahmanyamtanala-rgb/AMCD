@@ -125,6 +125,13 @@ def _res8(f):
             "CAL8-mm-rc": dict(_CAL8, fixed_r_o=max(1, int(round(8 * f))), fixed_r_c=max(1, int(round(1 * f))))}
 
 
+# Fifth review: region-growing sensitivity (--suite rg8): tolerance k * std(X|B) and
+# smoothing sigma; the setting is chosen on calibration patients in analyse_review3.py.
+RG_TOL = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0)
+RG_SIGMA = (1.0, 2.0, 3.0)
+RG8 = {"CAL8": dict(_CAL8)}
+
+
 def _per_patient(make_iter, k, seed=0):
     """Patient-independent sample: k slices per patient (fixed seed).
     Two passes so that only slice ids, not images, are held in memory."""
@@ -193,7 +200,7 @@ def process(sample, methods, ablation, suite="v1"):
                 has_tumour=int(sample["has_tumour"]), gt_area=int(gt.sum()))
     table = {"review": REVIEW, "fixedgrid": FIXED_GRID, "scale2": SCALE2,
              "revision2": REVISION2, "ablate8": ABLATE8, "sens8": SENS8,
-             "cal8": CAL8, "iters8": ITERS8,
+             "cal8": CAL8, "iters8": ITERS8, "rg8": RG8,
              "res8": _res8(sample.get("resample", 1.0))}.get(suite, ABLATIONS)
     names = list(table) if ablation else ["AMCD"]
     bm = sample.get("brain_mask")
@@ -207,7 +214,19 @@ def process(sample, methods, ablation, suite="v1"):
         m = all_metrics(r.raw_mask, gt, sample["spacing"])
         rows.append(dict(base, method=name, score=r.score, detected=int(r.detected),
                          r_star=r.r_star, r_o=r.r_o, r_c=r.r_c, r_cand=r.r_cand,
-                         runtime=r.runtime_s, **m))
+                         runtime=r.runtime_s, **m,
+                         **({"mgac_iters_run": r.mgac_iters_run, "mgac_stable_iter": r.mgac_stable_iter,
+                             "mgac_last_change": r.mgac_last_change, "mgac_area": r.mgac_area} if suite == "iters8" else {})))
+    if suite == "rg8" and gt.any():
+        from amcd.baselines import region_growing
+        for sg in RG_SIGMA:
+            for k in RG_TOL:
+                t0 = time.perf_counter()
+                pred = region_growing(sample["image"], skull_stripped=sk, brain_mask=bm, tol_k=k, sigma=sg)
+                m = all_metrics(pred, gt, sample["spacing"])
+                rows.append(dict(base, method=f"RG-k{k:.2f}-s{sg:.0f}", score=np.nan, detected=int(pred.any()),
+                                 r_star=np.nan, r_o=np.nan, r_c=np.nan, r_cand=np.nan,
+                                 runtime=time.perf_counter() - t0, **m))
     if suite == "revision2" and ablation and gt.any():
         h = max(sample["image"].shape)
         r_eq = float(np.sqrt(gt.sum() / np.pi))
@@ -254,7 +273,7 @@ def main():
     ap.add_argument("--methods", nargs="*", default=None, help="subset of baselines")
     ap.add_argument("--no-ablation", action="store_true")
     ap.add_argument("--resume", action="store_true", help="append and skip already-processed slice IDs")
-    ap.add_argument("--suite", choices=["v1", "review", "fixedgrid", "scale2", "revision2", "ablate8", "sens8", "cal8", "iters8", "res8"], default="v1",
+    ap.add_argument("--suite", choices=["v1", "review", "fixedgrid", "scale2", "revision2", "ablate8", "sens8", "cal8", "iters8", "res8", "rg8"], default="v1",
                     help="v1: ablations A1-A5; review: F11/F21/F32/v2 matrix; fixedgrid: 15 fixed radii + v1/v2 (no asymmetry); scale2: r_o 6-20 + oracle per-slice radii")
     ap.add_argument("--resample", type=float, default=1.0,
                     help="BraTS only: resample slices by this factor (2 -> 0.5 mm, 0.5 -> 2 mm pixels)")
@@ -275,7 +294,7 @@ def main():
             for row in rd:
                 done_ids.add(row["id"])
         fh = open(path, "a", newline="")
-        writer = csv.DictWriter(fh, fieldnames=existing_fields) if existing_fields else None
+        writer = csv.DictWriter(fh, fieldnames=existing_fields, extrasaction="ignore") if existing_fields else None
     else:
         fh = open(path, "w", newline="")
         writer = None

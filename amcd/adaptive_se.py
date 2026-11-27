@@ -78,9 +78,10 @@ def adaptive_radius(f, mask, r_min=2, r_max=None, step=2, q=0.85):
 def derive_radii(r_star, h):
     """Map r* to the operator radii used by the pipeline.
 
-    r_o : opening-by-reconstruction radius (suppresses bright structures
-          narrower than the tumour, e.g. vessels, choroid plexus)
-    r_c : closing radius for hole filling / initial-contour dilation
+    r_o : radius of the ASF (opening and closing by reconstruction); suppresses
+          bright structures narrower than the tumour, e.g. vessels, choroid plexus
+    r_c : candidate-cleaning radius: binary opening of the thresholded mask;
+          also sets the initial-contour band d = r_c + 3 and the MGAC budget
     """
     lo = max(2, int(round(h / 256)))
     r_o = int(np.clip(round(0.5 * r_star), lo, max(lo, h // 24)))

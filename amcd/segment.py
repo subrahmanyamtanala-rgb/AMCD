@@ -30,7 +30,7 @@ class AMCDConfig:
     use_clahe: bool = True
     adaptive_se: bool = True          # False -> fixed radii (ablation A1)
     fixed_r_o: int = 3
-    fixed_r_c: int = 2
+    fixed_r_c: int = 2                # candidate-cleaning radius (binary opening of the Otsu mask), sets band d = r_c + 3
     reconstruction: bool = True       # False -> plain opening/closing (A2)
     refine: str = "mgac"              # "mgac" | "none" (A3)
     multiscale_gradient: bool = True  # False -> single 3x3 gradient (A4)
@@ -65,6 +65,10 @@ class AMCDResult:
     stages: dict = field(default_factory=dict)
     raw_mask: np.ndarray = None   # segmentation before the detection gate
     r_cand: float = float("nan")  # v2 candidate-specific scale
+    mgac_iters_run: int = 0        # MGAC iterations actually run
+    mgac_stable_iter: int = -1     # first iteration after which the level set no longer changes (-1: never)
+    mgac_last_change: int = -1     # pixels changed in the last MGAC iteration
+    mgac_area: int = -1            # area of the final MGAC level set (pixels)
 
 
 def _multiscale_gradient(J, mask, radii, use_ms=True):
@@ -211,9 +215,20 @@ def amcd_segment(img, cfg: AMCDConfig = None, keep_stages=False, brain_mask=None
         if cfg.mgac_iters > 0:
             n_iter = int(cfg.mgac_iters)
         thr_g = float(np.percentile(g[brain], cfg.theta_q))
+        trace = {"prev": None, "changes": []}
+
+        def _cb(u):  # records only; does not alter the evolution
+            if trace["prev"] is not None:
+                trace["changes"].append(int((u != trace["prev"]).sum()))
+            trace["prev"] = u.copy()
         ls = segmentation.morphological_geodesic_active_contour(
             g, n_iter, init_level_set=init.astype(np.int8),
-            smoothing=cfg.smoothing, threshold=thr_g, balloon=-1)
+            smoothing=cfg.smoothing, threshold=thr_g, balloon=-1, iter_callback=_cb)
+        ch = trace["changes"]
+        mgac_stats = dict(mgac_iters_run=len(ch), mgac_last_change=ch[-1] if ch else 0,
+                          mgac_area=int(ls.sum()))
+        nz = [i for i, c in enumerate(ch) if c > 0]
+        mgac_stats["mgac_stable_iter"] = (nz[-1] + 1 if nz else 0) if (not ch or ch[-1] == 0) else -1
         ref = ls.astype(bool)
         # region constraint: local Otsu threshold inside the initial band
         band = init | ref
@@ -227,6 +242,7 @@ def amcd_segment(img, cfg: AMCDConfig = None, keep_stages=False, brain_mask=None
             stages.update(G=G, g=g, init=init, refined_raw=ls.astype(bool))
     else:
         ref = seed
+        mgac_stats = {}
 
     # --- 8. post-processing
     ref = ndi.binary_fill_holes(ref)
@@ -246,7 +262,7 @@ def amcd_segment(img, cfg: AMCDConfig = None, keep_stages=False, brain_mask=None
     if keep_stages:
         stages.update(grad_radii=grad_radii, band=d)
     return AMCDResult(final, bool(detected), score, contours, r_star, r_o, r_c,
-                      time.perf_counter() - t0, stages, raw_mask=ref, r_cand=r_cand)
+                      time.perf_counter() - t0, stages, raw_mask=ref, r_cand=r_cand, **mgac_stats)
 
 
 def config_dict(cfg):

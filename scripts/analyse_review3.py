@@ -81,24 +81,28 @@ def compare(path, rng, caption, label, R, key):
         mu, lo, hi = ci(g.dice, rng)
         row = dict(dice=mu, lo=lo, hi=hi, median=float(g.dice.median()), sens=float(g.sensitivity.mean()),
                    prec=float(g.precision.mean()), hd95=float(g.hd95.mean()), hd95_med=float(g.hd95.median()),
-                   n=int(len(g)))
+                   assd=float(g.assd.mean()), assd_med=float(g.assd.median()), runtime=float(g.runtime.mean()),
+                   n=int(len(g)), n_boundary=int(g.hd95.notna().sum()))
         if m == "CAL8":
-            dtxt = "--"
+            dtxt, rtxt = "--", "--"
         else:
             dd = (piv[m] - piv["CAL8"]).dropna()
             dm, dl, dh = ci(dd, rng)
             row.update(delta=dm, dlo=dl, dhi=dh, rbc=rbc(dd.values), p_holm=adj.get(m))
             dtxt = f"{dm:+.3f} [{dl:+.3f}, {dh:+.3f}]"
+            rtxt = f"{row['rbc']:+.2f}"
         out[m] = row
-        body.append(f"{LAB.get(m, m)} & {mu:.3f} & {g.dice.median():.3f} & {g.sensitivity.mean():.3f} & "
-                    f"{g.precision.mean():.3f} & {g.hd95.median():.1f} & {dtxt} & {fp(adj.get(m))} \\\\")
+        body.append(f"{LAB.get(m, m)} & {len(g)} & {mu:.3f} [{lo:.3f}, {hi:.3f}] & {g.dice.median():.3f} & "
+                    f"{g.sensitivity.mean():.3f} & {g.precision.mean():.3f} & {g.hd95.median():.1f} & "
+                    f"{g.assd.median():.1f} & {dtxt} & {rtxt} & {fp(adj.get(m))} & {g.runtime.mean():.2f} \\\\")
         if m == "CAL8":
             body.append(r"\midrule")
     R[key] = out
     tex = "\n".join([r"\begin{table*}[t]", r"\centering", f"\\caption{{{caption}}}", f"\\label{{{label}}}",
                      r"\footnotesize", r"\setlength{\tabcolsep}{3pt}", r"\resizebox{\linewidth}{!}{%",
-                     r"\begin{tabular}{lccccccc}", r"\toprule",
-                     r"Variant & Mean Dice & Median & Sens. & Prec. & HD95 (median, mm) & $\Delta$Dice [95\% CI] & $p$ (Holm) \\",
+                     r"\begin{tabular}{lccccccccccc}", r"\toprule",
+                     r"Variant & $n$ & Mean Dice [95\% CI] & Median & Sens. & Prec. & HD95 & ASSD & $\Delta$Dice [95\% CI] & $r_{rb}$ & $p$ (Holm) & Time (s) \\",
+                     r" & & & & & & \multicolumn{2}{c}{(median, mm)} & & & & \\",
                      r"\midrule", *body, r"\bottomrule", r"\end{tabular}}", r"\end{table*}"])
     return tex + "\n"
 
@@ -138,13 +142,21 @@ def iters_table(path, rng, R):
         g = t[t.method == m]
         mu, lo, hi = ci(g.dice, rng)
         n = int(m.split("N")[-1]) if "-N" in m else 36
-        out[m] = dict(N=n, dice=mu, lo=lo, hi=hi, hd95_med=float(g.hd95.median()), runtime=float(g.runtime.mean()))
-        body.append(f"{n}{' (rule)' if m == 'CAL8' else ''} & {mu:.3f} [{lo:.3f}, {hi:.3f}] & {g.hd95.median():.1f} & {g.runtime.mean():.2f} \\\\")
+        stab = rel = np.nan
+        if "mgac_stable_iter" in g:
+            stab = float((g.mgac_stable_iter >= 0).mean())
+            rel = float((g.mgac_last_change / g.mgac_area.clip(lower=1)).median())
+        out[m] = dict(N=n, dice=mu, lo=lo, hi=hi, median=float(g.dice.median()), hd95_med=float(g.hd95.median()),
+                      assd_med=float(g.assd.median()), runtime=float(g.runtime.mean()), frac_stable=stab,
+                      last_change_rel_median=rel, n=int(len(g)))
+        body.append(f"{n}{' (rule)' if m == 'CAL8' else ''} & {mu:.3f} [{lo:.3f}, {hi:.3f}] & {g.dice.median():.3f} & "
+                    f"{g.hd95.median():.1f} & {g.assd.median():.1f} & {100 * stab:.0f} & {100 * rel:.2f} & {g.runtime.mean():.2f} \\\\")
     R["iters8"] = out
     return "\n".join([r"\begin{table}[t]", r"\centering",
                       r"\caption{MGAC iteration budget at $(8,1)$ on the BraTS test patients (the published rule gives $N=36$ at this operating point).}",
-                      r"\label{tab:iters}", r"\footnotesize", r"\begin{tabular}{lccc}", r"\toprule",
-                      r"$N$ & Dice [95\% CI] & HD95 (median, mm) & Time (s) \\", r"\midrule", *body,
+                      r"\label{tab:iters}", r"\footnotesize", r"\setlength{\tabcolsep}{3pt}", r"\begin{tabular}{lccccccc}", r"\toprule",
+                      r"$N$ & Dice [95\% CI] & Median & HD95 & ASSD & Stable & Last change & Time (s) \\",
+                      r" & & & (mm) & (mm) & (\%) & (\% area) & \\", r"\midrule", *body,
                       r"\bottomrule", r"\end{tabular}", r"\end{table}"]) + "\n"
 
 
@@ -215,6 +227,45 @@ def shape_analysis(results, R):
     R["shape_rules"] = res
 
 
+def rg_table(path, rng, R):
+    """Region-growing tolerance/smoothing sweep: setting chosen on calibration patients,
+    then compared paired with the calibrated MCD on the test patients."""
+    d = pd.read_csv(os.path.join(path, "per_slice.csv"))
+    d = d[d.has_tumour == 1]
+    cal, t = d[is_cal(d)], d[~is_cal(d)]
+    rg = [m for m in d.method.unique() if m.startswith("RG-")]
+    calm = cal[cal.method.isin(rg)].groupby("method").dice.mean()
+    best = calm.idxmax()
+    piv = t.pivot(index="id", columns="method", values="dice")
+    grid = t[t.method.isin(rg)].groupby("method").dice.mean()
+    out = dict(best_on_cal=best, cal_dice=float(calm[best]), grid_test=grid.round(4).to_dict(),
+               test_range=[float(grid.min()), float(grid.max())])
+    body = []
+    for m, name in (("RG-k1.50-s2", "Region growing, published setting ($1.5\\sigma_B$, $\\sigma=2$)"),
+                    (best, "Region growing, calibrated ($k={}$, $\\sigma={}$)".format(*[float(x[1:]) for x in best.split("-")[1:]])), ("CAL8", "Calibrated MCD $(8,1)$")):
+        g = t[t.method == m]
+        mu, lo, hi = ci(g.dice, rng)
+        dd = (piv["CAL8"] - piv[m]).dropna()
+        row = dict(dice=mu, lo=lo, hi=hi, median=float(g.dice.median()), hd95_med=float(g.hd95.median()),
+                   assd_med=float(g.assd.median()), n=int(len(g)))
+        txt = "--"
+        if m != "CAL8":
+            dm, dl, dh = ci(dd, rng)
+            p = wilcoxon(dd[dd != 0]).pvalue
+            row.update(mcd_minus=dm, lo_d=dl, hi_d=dh, rbc=rbc(dd.values), p=float(p))
+            txt = f"{dm:+.3f} [{dl:+.3f}, {dh:+.3f}] & {rbc(dd.values):+.2f} & {fp(p)}"
+        else:
+            txt = "-- & -- & --"
+        out[m] = row
+        body.append(f"{name} & {len(g)} & {mu:.3f} [{lo:.3f}, {hi:.3f}] & {g.dice.median():.3f} & {g.hd95.median():.1f} & {txt} \\\\")
+    R["rg8"] = out
+    return "\n".join([r"\begin{table*}[t]", r"\centering",
+                      r"\caption{Region growing with its tolerance ($k\,\sigma_B$, $k\in\{0.5,\dots,3\}$) and smoothing ($\sigma\in\{1,2,3\}$) chosen on the calibration patients, against the calibrated MCD on the BraTS test patients. $\Delta$: MCD minus region growing, paired.}",
+                      r"\label{tab:rg8}", r"\footnotesize", r"\resizebox{\linewidth}{!}{%", r"\begin{tabular}{lccccccc}", r"\toprule",
+                      r"Method & $n$ & Dice [95\% CI] & Median & HD95 (median, mm) & $\Delta$Dice [95\% CI] & $r_{rb}$ & $p$ \\",
+                      r"\midrule", *body, r"\bottomrule", r"\end{tabular}}", r"\end{table*}"]) + "\n"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--results", default=os.path.join(os.path.dirname(__file__), "..", "results"))
@@ -239,6 +290,9 @@ def main():
     p = os.path.join(a.results, "brats_iters8")
     if os.path.exists(os.path.join(p, "per_slice.csv")):
         open(os.path.join(a.tables, "tab_iters.tex"), "w").write(iters_table(p, rng, R))
+    p = os.path.join(a.results, "brats_rg8")
+    if os.path.exists(os.path.join(p, "per_slice.csv")):
+        open(os.path.join(a.tables, "tab_rg8.tex"), "w").write(rg_table(p, rng, R))
     t = resolution_table(a.results, rng, R)
     if t:
         open(os.path.join(a.tables, "tab_res.tex"), "w").write(t)

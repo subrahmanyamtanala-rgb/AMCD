@@ -96,11 +96,13 @@ def watershed_seg(img, skull_stripped=False, brain_mask=None):
     return _pick(ws == 2, X, brain)
 
 
-def region_growing(img, skull_stripped=False, brain_mask=None, tol=None):
+def region_growing(img, skull_stripped=False, brain_mask=None, tol=None, tol_k=1.5, sigma=2.0):
+    """Flood fill from the brightest Gaussian-smoothed brain pixel.
+    tolerance = tol_k * std(X | brain) unless tol is given; defaults reproduce the published runs."""
     X, brain = preprocess(img, skull_stripped, brain_mask=brain_mask)
-    sm = filters.gaussian(X, 2)
+    sm = filters.gaussian(X, sigma)
     seed = np.unravel_index(np.argmax(np.where(brain, sm, -1)), X.shape)
-    tol = tol if tol is not None else 1.5 * X[brain].std()
+    tol = tol if tol is not None else tol_k * X[brain].std()
     bw = segmentation.flood(sm, seed, tolerance=tol) & brain
     return ndi.binary_fill_holes(ndi.binary_opening(bw, structure=morphology.disk(2)))
 
