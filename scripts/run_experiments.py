@@ -81,6 +81,40 @@ REVISION2 = {f"R{ro:02d}": dict(adaptive_se=False, fixed_r_o=ro, fixed_r_c=1, us
              for ro in REVISION2_RADII}
 
 
+# Third review: component ablations (--suite ablate8) and parameter sensitivity
+# (--suite sens8) at the calibrated operating point (r_o, r_c) = (8, 1), plus
+# the calibrated configuration alone (--suite cal8) for detection with negatives.
+_CAL8 = dict(adaptive_se=False, fixed_r_o=8, fixed_r_c=1, use_asymmetry=False)
+CAL8 = {"CAL8": dict(_CAL8)}
+ABLATE8 = {
+    "CAL8": dict(_CAL8),
+    "CAL8-noRecon": dict(_CAL8, reconstruction=False),
+    "CAL8-noMGAC": dict(_CAL8, refine="none"),
+    "CAL8-singleGrad": dict(_CAL8, multiscale_gradient=False),
+    "CAL8-noCLAHE": dict(_CAL8, use_clahe=False),
+    "CAL8-noDiffusion": dict(_CAL8, diffusion_iter=0),
+    "CAL8-largestComp": dict(_CAL8, scoring="largest"),
+    "CAL8-rc2": dict(_CAL8, fixed_r_c=2),
+    "CAL8-rc3": dict(_CAL8, fixed_r_c=3),
+}
+SENS8 = {
+    "CAL8": dict(_CAL8),
+    "S-clahe0.005": dict(_CAL8, clahe_clip=0.005),
+    "S-clahe0.02": dict(_CAL8, clahe_clip=0.02),
+    "S-clahe0.03": dict(_CAL8, clahe_clip=0.03),
+    "S-otsu3fixed": dict(_CAL8, otsu_upper_frac=1.01),
+    "S-otsu4fixed": dict(_CAL8, otsu_classes=4, otsu_upper_frac=1.01),
+    "S-minarea0.001": dict(_CAL8, min_area_frac=0.001),
+    "S-minarea0.004": dict(_CAL8, min_area_frac=0.004),
+    "S-theta30": dict(_CAL8, theta_q=30.0),
+    "S-theta50": dict(_CAL8, theta_q=50.0),
+    "S-iter0.5": dict(_CAL8, iter_scale=0.5),
+    "S-iter2": dict(_CAL8, iter_scale=2.0),
+    "S-wEqual": dict(_CAL8, weights=(0.25, 0.25, 0.25, 0.0, 0.25)),
+    "S-wContrast": dict(_CAL8, weights=(1.0, 0.0, 0.0, 0.0, 0.0)),
+}
+
+
 def _per_patient(make_iter, k, seed=0):
     """Patient-independent sample: k slices per patient (fixed seed).
     Two passes so that only slice ids, not images, are held in memory."""
@@ -146,7 +180,8 @@ def process(sample, methods, ablation, suite="v1"):
     base = dict(id=sample["id"], label=sample["label"], patient=sample["patient"],
                 has_tumour=int(sample["has_tumour"]), gt_area=int(gt.sum()))
     table = {"review": REVIEW, "fixedgrid": FIXED_GRID, "scale2": SCALE2,
-             "revision2": REVISION2}.get(suite, ABLATIONS)
+             "revision2": REVISION2, "ablate8": ABLATE8, "sens8": SENS8,
+             "cal8": CAL8}.get(suite, ABLATIONS)
     names = list(table) if ablation else ["AMCD"]
     bm = sample.get("brain_mask")
     for name in names:
@@ -206,7 +241,7 @@ def main():
     ap.add_argument("--methods", nargs="*", default=None, help="subset of baselines")
     ap.add_argument("--no-ablation", action="store_true")
     ap.add_argument("--resume", action="store_true", help="append and skip already-processed slice IDs")
-    ap.add_argument("--suite", choices=["v1", "review", "fixedgrid", "scale2", "revision2"], default="v1",
+    ap.add_argument("--suite", choices=["v1", "review", "fixedgrid", "scale2", "revision2", "ablate8", "sens8", "cal8"], default="v1",
                     help="v1: ablations A1-A5; review: F11/F21/F32/v2 matrix; fixedgrid: 15 fixed radii + v1/v2 (no asymmetry); scale2: r_o 6-20 + oracle per-slice radii")
     ap.add_argument("--per-patient", type=int, default=0,
                     help="patient-independent sample: k slices per patient")

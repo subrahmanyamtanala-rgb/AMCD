@@ -111,14 +111,39 @@ def main():
     R["n_test_slices"] = int(test[test.name == "CAL"].id.nunique())
     piv = test.pivot(index="id", columns="name", values="dice")
 
+    # ---- per-patient grid optimum (upper bound within the tested grid) ----
+    tfix = fixed[~is_cal].reset_index(drop=True)
+    gpiv = tfix.pivot(index="id", columns="cfg", values="dice")
+    gopt = gpiv.max(axis=1)
+    gcfg = gpiv.idxmax(axis=1)
+    opt_rows = tfix.loc[tfix.groupby("id").dice.idxmax()].set_index("id")
+    req_t = np.sqrt(opt_rows.gt_area / np.pi)
+    piv["GRIDOPT"] = gopt.reindex(piv.index)
+    gap = (gopt - gpiv[best]).dropna()
+    R["gridopt"] = dict(dice=float(gopt.mean()), median=float(gopt.median()), n_cells=int(gpiv.shape[1]),
+                        gap_mean=float(gap.mean()), gap_median=float(gap.median()), gap_gt01=float((gap > 0.1).mean()),
+                        ro_med=float(opt_rows.ro.median()), ro_q1=float(opt_rows.ro.quantile(.25)), ro_q3=float(opt_rows.ro.quantile(.75)),
+                        rho_ro_req=float(spearmanr(opt_rows.ro, req_t).correlation),
+                        ratio_med=float((opt_rows.ro / req_t).median()), ratio_q1=float((opt_rows.ro / req_t).quantile(.25)),
+                        ratio_q3=float((opt_rows.ro / req_t).quantile(.75)),
+                        top_cfgs=gcfg.value_counts().head(5).to_dict())
+    mu, lo, hi = ci(gopt, rng)
+    R["gridopt"].update(lo=lo, hi=hi)
+
+    def rank_biserial(dd):
+        dd = dd[dd != 0]
+        from scipy.stats import rankdata
+        rk = rankdata(np.abs(dd))
+        return float((rk[dd > 0].sum() - rk[dd < 0].sum()) / rk.sum())
+
     # ---- Table: main comparison on test patients ----
     order = BASE + ["v1", "v1-noAsym", "v2", "CAL"]
     lab = {"v1": "Global spectrum $r^\\star$ (v1, with asymmetry)", "v1-noAsym": "Global spectrum $r^\\star$ (v1)",
            "v2": "Candidate granulometry (v2)", "CAL": f"\\textbf{{Calibrated MCD}} $(r_o,r_c)={best[1:]}$",
            "RegionGrow": "Region growing", "Otsu+Morph": "Otsu + morphology", "K-means": "$k$-means",
            "FCM": "Fuzzy $c$-means", "Chan-Vese": "Chan--Vese", "Watershed": "Watershed",
-           "OR25": "Oracle $r_o=\\mathrm{round}(R_{eq}/4)$", "ORD": "Oracle $R_{eq}$ in Eq.~(\\ref{eq:radii})",
-           "OR50": "Oracle $r_o=\\mathrm{round}(R_{eq}/2)$"}
+           "OR25": "Size rule $r_o=\\mathrm{round}(R_{eq}/4)$", "ORD": "Size rule: $R_{eq}$ in Eq.~(\\ref{eq:radii})",
+           "OR50": "Size rule $r_o=\\mathrm{round}(R_{eq}/2)$"}
     pv = {}
     for m in order[:-1]:
         d = (piv["CAL"] - piv[m]).dropna()
@@ -128,6 +153,13 @@ def main():
     for m in order:
         g = test[test.name == m]
         mu, lo, hi = ci(g.dice, rng)
+        dd = (piv["CAL"] - piv[m]).dropna() if m != "CAL" else pd.Series(dtype=float)
+        if m != "CAL":
+            dmu, dlo, dhi = ci(dd, rng)
+            R[f"diff_{m}"] = dict(mean=dmu, lo=dlo, hi=dhi, rbc=rank_biserial(dd.values), n=int(len(dd)),
+                                  win=float((dd > 0).mean()), loss=float((dd < 0).mean()))
+        R[f"dist_{m}"] = {c: dict(median=float(g[c].median()), q1=float(g[c].quantile(.25)), q3=float(g[c].quantile(.75)),
+                                  n=int(g[c].notna().sum())) for c in ("dice", "sensitivity", "precision", "hd95", "assd")}
         R[f"test_{m}"] = dict(dice=mu, lo=lo, hi=hi, median=float(g.dice.median()), jac=float(g.jaccard.mean()),
                               sens=float(g.sensitivity.mean()), prec=float(g.precision.mean()),
                               hd95=float(g.hd95.mean()), assd=float(g.assd.mean()), p_holm=adj.get(m),
@@ -141,8 +173,59 @@ def main():
         "tab:main", "lccccccc",
         r"Method & Dice [95\% CI] & Median & Sens. & Prec. & HD95 & ASSD & $p$ \\", body, star=True, resize=True))
 
-    # ---- Table: oracle ----
+    # ---- Table: distributions (median [IQR], n) and paired differences ----
     body = []
+    for m in order:
+        D = R[f"dist_{m}"]
+        cells = [f"{D[c]['median']:.3f} [{D[c]['q1']:.3f}, {D[c]['q3']:.3f}]" if c in ("dice", "sensitivity", "precision")
+                 else f"{D[c]['median']:.1f} [{D[c]['q1']:.1f}, {D[c]['q3']:.1f}]" for c in ("dice", "sensitivity", "precision", "hd95", "assd")]
+        if m == "CAL":
+            body.append(r"\midrule")
+        body.append(f"{lab[m]} & " + " & ".join(cells) + f" & {D['hd95']['n']} \\\\")
+    open(os.path.join(a.out_tables, "tab_dist.tex"), "w").write(tex_table(
+        "Per-patient distributions on the test patients: median [interquartile range]. HD95 and ASSD in mm; $n_b$: number of non-empty predictions over which boundary metrics are computed (Dice, sensitivity and precision use all 988 patients).",
+        "tab:dist", "lcccccc", r"Method & Dice & Sens. & Prec. & HD95 & ASSD & $n_b$ \\", body, star=True, resize=True))
+    body = []
+    for m in order[:-1]:
+        D = R[f"diff_{m}"]
+        body.append(f"{lab[m]} & {D['mean']:+.3f} [{D['lo']:+.3f}, {D['hi']:+.3f}] & {D['rbc']:+.2f} & "
+                    f"{100 * D['win']:.0f} / {100 * D['loss']:.0f} & {fp(R[f'test_{m}']['p_holm'])} \\\\")
+    open(os.path.join(a.out_tables, "tab_diff.tex"), "w").write(tex_table(
+        "Paired Dice differences, calibrated MCD minus each method, on the 988 test patients: mean with bootstrap 95\\% CI, matched-pairs rank-biserial correlation $r_{rb}$ (effect size, $-1$ to $1$), share of patients where the calibrated MCD is better / worse (\\%), and Holm-corrected Wilcoxon $p$.",
+        "tab:diff", "lcccc", r"Comparison & $\Delta$Dice [95\% CI] & $r_{rb}$ & Better / worse (\%) & $p$ \\", body))
+
+    # ---- split manifest and cohort flow ----
+    mm = main_[main_.method == "AMCD"][["id", "patient", "has_tumour"]].copy()
+    mm["split"] = np.where(hsplit(mm), "calibration", "test")
+    mm.to_csv(os.path.join(a.out_tables, "split_manifest.csv"), index=False)
+    R["flow"] = dict(patients=int(mm.patient.nunique()), pos=int((mm.has_tumour == 1).sum()), neg=int((mm.has_tumour == 0).sum()),
+                     no_neg=int(mm.patient.nunique() - mm[mm.has_tumour == 0].patient.nunique()),
+                     cal_pos=int(((mm.split == "calibration") & (mm.has_tumour == 1)).sum()),
+                     cal_neg=int(((mm.split == "calibration") & (mm.has_tumour == 0)).sum()),
+                     test_pos=int(((mm.split == "test") & (mm.has_tumour == 1)).sum()),
+                     test_neg=int(((mm.split == "test") & (mm.has_tumour == 0)).sum()))
+
+    # ---- Figure: per-patient distributions ----
+    fig, ax = plt.subplots(figsize=(7.2, 2.6))
+    show = ["RegionGrow", "v1-noAsym", "v2", "CAL", "OR25", "GRIDOPT"]
+    data = [piv[m].dropna().values for m in show]
+    names = ["Region\ngrowing", "Global $r^\\star$\n(v1)", "Candidate\n(v2)", "Calibrated\n(8,1)", "Size rule\n$R_{eq}/4$", "Per-patient\noptimum"]
+    vp = ax.violinplot(data, showmedians=True, widths=0.8)
+    for k, b_ in enumerate(vp["bodies"]):
+        b_.set_facecolor("#2a6f97" if show[k] == "CAL" else ("#bbbbbb" if show[k] in ("OR25", "GRIDOPT") else "#d9d9d9"))
+        b_.set_alpha(0.8)
+    ax.set_xticks(range(1, len(show) + 1), names, fontsize=7)
+    ax.set_ylabel("per-patient Dice")
+    ax.axvline(4.5, color="k", lw=0.5, ls=":")
+    ax.text(5.5, 0.02, "ground-truth-informed", ha="center", fontsize=6)
+    fig.tight_layout()
+    fig.savefig(os.path.join(a.out_figures, "fig_distributions.pdf"))
+    plt.close(fig)
+
+    # ---- Table: oracle ----
+    body = [f"Per-patient optimum over the {gpiv.shape[1]} fixed cells (upper bound) & "
+            f"{int(R['gridopt']['ro_med'])} ({int(R['gridopt']['ro_q1'])}--{int(R['gridopt']['ro_q3'])}) & "
+            f"{R['gridopt']['dice']:.3f} [{R['gridopt']['lo']:.3f}, {R['gridopt']['hi']:.3f}] & {R['gridopt']['gap_mean']:+.3f} & -- \\\\", r"\midrule"]
     for m in ["CAL", "OR25", "ORD", "OR50"]:
         g = test[test.name == m]
         mu, lo, hi = ci(g.dice, rng)
@@ -153,7 +236,7 @@ def main():
         rr = f"{int(g.r_o.median())} ({int(g.r_o.quantile(.25))}--{int(g.r_o.quantile(.75))})"
         body.append(f"{lab[m]} & {rr} & {mu:.3f} [{lo:.3f}, {hi:.3f}] & {d.mean():+.3f} & {fp(p)} \\\\")
     open(os.path.join(a.out_tables, "tab_oracle.tex"), "w").write(tex_table(
-        "Oracle per-slice radii from the reference tumour's equivalent radius $R_{eq}=\\sqrt{|T|/\\pi}$ (uses ground truth; an upper bound for any adaptive scale, not a method) against the calibrated fixed radius, on the test patients. $r_o$: median (IQR) over slices. $\\Delta$ and $p$ (uncorrected paired Wilcoxon) are relative to the calibrated radius.",
+        "Ground-truth-informed scale selection on the test patients (exploratory; not a method). Top row: for each patient the best of all fixed $(r_o,r_c)$ cells, an upper bound within the tested grid. Other rows: size-based rules from the reference equivalent radius $R_{eq}=\\sqrt{|T|/\\pi}$. $r_o$: median (IQR) over slices. $\\Delta$ and $p$ (uncorrected paired Wilcoxon) are relative to the calibrated radius.",
         "tab:oracle", "lcccc", r"Scale rule & $r_o$ & Dice [95\% CI] & $\Delta$ & $p$ \\", body))
 
     # ---- Table: size strata ----
@@ -164,6 +247,8 @@ def main():
     for tt, h in t.groupby("tt", observed=True):
         rng_ = f"{int(h.gt_area.min())}--{int(h.gt_area.max())}"
         first = True
+        go = gopt.reindex(h[h.name == "CAL"].id)
+        R[f"size_{tt}_GRIDOPT"] = dict(n=int(go.notna().sum()), dice=float(go.mean()))
         for m in ["RegionGrow", "v1-noAsym", "CAL", "OR25"]:
             g = h[h.name == m]
             R[f"size_{tt}_{m}"] = dict(n=len(g), dice=float(g.dice.mean()), sens=float(g.sensitivity.mean()),
@@ -171,6 +256,7 @@ def main():
             body.append(f"{tt + ' (' + rng_ + ')' if first else ''} & {lab[m]} & {len(g)} & {g.dice.mean():.3f} & "
                         f"{g.sensitivity.mean():.3f} & {g.precision.mean():.3f} & {g.hd95.mean():.1f} \\\\")
             first = False
+        body.append(f" & Per-patient grid optimum (upper bound) & {int(go.notna().sum())} & {go.mean():.3f} & -- & -- & -- \\\\")
         body.append(r"\midrule")
     open(os.path.join(a.out_tables, "tab_size.tex"), "w").write(tex_table(
         "Test-patient results by whole-tumour area tertile (mm$^2$). HD95 in mm.", "tab:size", "llccccc",
@@ -200,9 +286,14 @@ def main():
             if len(s) > 1:
                 ax[0].plot(s.index, s.values, ls=ls, marker=mk, ms=3, color=f"C{rc - 1}",
                            label=f"$r_c={rc}$, {split_name}" if split_name == "test" or rc == 1 else None)
+    tb = fixed[(~is_cal) & (fixed.rc == 1)]
+    bands = {ro: ci(tb[tb.ro == ro].dice, rng) for ro in sorted(tb.ro.unique())}
+    xs = sorted(bands)
+    ax[0].fill_between(xs, [bands[x][1] for x in xs], [bands[x][2] for x in xs], color="C0", alpha=0.18, lw=0,
+                       label="95% CI, $r_c=1$ test")
     for m, c, ls_, lb in (("RegionGrow", "0.35", (0, (4, 2)), "Region growing (test)"),
                           ("v1-noAsym", "C3", (0, (1, 1.5)), "Global $r^\\star$, v1 (test)"),
-                          ("OR25", "C4", (0, (6, 2, 1, 2)), "Oracle $R_{eq}/4$ (test)")):
+                          ("OR25", "C4", (0, (6, 2, 1, 2)), "Size rule $R_{eq}/4$, oracle (test)")):
         ax[0].axhline(R[f"test_{m}"]["dice"] if m != "OR25" else R["oracle_OR25"]["dice"], color=c, lw=1.2, ls=ls_, label=lb)
     ax[0].set_xlabel("fixed opening radius $r_o$ (px)")
     ax[0].set_ylabel("mean Dice")
@@ -225,7 +316,7 @@ def main():
         req = np.sqrt(df.gt_area / np.pi)
         ax[k].scatter(req, df[col], s=3, alpha=0.35, color="C0", label=nm)
         xx = np.linspace(req.min(), req.max(), 10)
-        ax[k].plot(xx, xx / 4, "k--", lw=0.8, label="$R_{eq}/4$ (best oracle)")
+        ax[k].plot(xx, xx / 4, "k--", lw=0.8, label="$R_{eq}/4$ (best size rule)")
         r_ = R["rho_v1" if m == "v1-noAsym" else "rho_v2"]
         ax[k].set_title(f"({'ab'[k]}) {nm}: Spearman $\\rho$={r_[0]:.2f}", fontsize=8)
         ax[k].set_xlabel("reference equivalent radius $R_{eq}$ (px)")

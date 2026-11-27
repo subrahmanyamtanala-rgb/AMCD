@@ -66,6 +66,11 @@ FIGSHARE=... BRATS=... BRAIN_MASK_DIR=/data/figshare_brainmasks ./run_revision.s
 ```
 It runs the brain-mask diagnostic, the fixed-radius grid (15 cells) with the global and candidate scales on BraTS and on a patient-independent Figshare sample, optionally the validated-mask comparison, and `scripts/make_review_tables.py` (validation-optimised fixed radius vs adaptive scales on held-out test patients, size-stratified).
 
+**Round 4 (third review):** component ablations, parameter sensitivity and calibrated detection at (r_o, r_c) = (8, 1):
+```bash
+BRATS=/data/BraTS2021_Training ./run_revision3.sh
+```
+
 **Round 3** (extended radii r_o 6–20 and oracle per-slice radii on BraTS; Figshare only with validated brain masks):
 ```bash
 BRATS=/data/BraTS2021_Training ./run_revision2.sh
@@ -88,7 +93,14 @@ python scripts/run_experiments.py --dataset figshare --root /data/figshare --sui
 `AMCDConfig(scale_source="candidate")` enables AMCD v2: the scale is the binary granulometry of the selected candidate, which sets the contour band, gradient scales and iteration budget. On synthetic phantoms it tracks lesion size (Spearman 0.72 vs -0.26 for the global scale); it has **not** yet been evaluated on clinical data.
 
 ## Included results
-`results/brats/per_slice.csv` (1251 tumour + 1225 tumour-free FLAIR slices) and `results/figshare/per_slice.csv` (systematic 103-slice sample: files 1, 31, …, 3061; `per_slice_incl_pilot.csv` additionally contains development slices 2 and 3, excluded from the paper) hold the per-slice metrics behind the manuscript tables. Only derived metrics are included; the images themselves must be obtained from their providers.
+`results/brats/per_slice.csv` (1251 tumour + 1225 tumour-free FLAIR slices) and `results/figshare/per_slice.csv`: the **103-slice systematic sample** (files 1, 31, …, 3061; 86 patients) from the first evaluation, on which the brain-extraction failure was diagnosed (`per_slice_incl_pilot.csv` additionally contains development slices 2 and 3, excluded). `results/figshare_grid/per_slice.csv`: the **233-patient sample** (one slice per patient, `--per-patient 1`) on which all scale configurations were run. Both are reported in the paper only as a documented failure, not as validation hold the per-slice metrics behind the manuscript tables. Only derived metrics are included; the images themselves must be obtained from their providers.
 
 ## Citation
 See `CITATION.cff`. Please cite the archived release (Zenodo DOI above) and the accompanying article once published.
+
+## Reproducibility
+* **Data split:** `results/split/brats_split_manifest.csv` lists every BraTS slice (tumour and tumour-free) with its patient and calibration/test assignment (MD5 hash of the patient id; 20% calibration).
+* **Cohort:** 1251 patients → 1251 tumour slices (largest-tumour axial slice) and 1225 tumour-free slices (26 cases have no tumour-free axial slice with ≥50% of the maximal brain area). Calibration: 263 + 255; test: 988 + 970.
+* **Environment:** `run_revision3.sh` writes `results/environment.txt` (Python, platform, `pip freeze`) on the machine that ran the experiments.
+* **Regenerate the manuscript numbers:** `python scripts/make_scale_paper.py --out-tables out/tables --out-figures out/figures` (scale study), `python scripts/analyse_review3.py` (ablations, sensitivity, calibrated detection once `run_revision3.sh` has been run).
+* **Defaults preserved:** the sensitivity/ablation options added in `AMCDConfig` reproduce the published outputs bit-for-bit at their defaults.

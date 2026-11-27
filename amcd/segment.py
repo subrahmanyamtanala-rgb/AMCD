@@ -42,6 +42,13 @@ class AMCDConfig:
     max_iter: int = 200
     # --- AMCD v2 options (defaults reproduce v1) ---
     scale_source: str = "global"      # "global" (v1: bright-map spectrum) | "candidate" (v2)
+    # --- sensitivity / ablation settings (defaults reproduce the published runs) ---
+    clahe_clip: float = 0.01          # CLAHE clip limit
+    otsu_classes: int = 3             # multi-Otsu classes for the candidate threshold
+    otsu_upper_frac: float = 0.30     # switch to classes+1 if the upper class exceeds this brain fraction (>=1 disables)
+    scoring: str = "cues"             # "cues" (five-cue score) | "largest" (largest admissible component)
+    theta_q: float = 40.0             # MGAC balloon threshold: percentile of g inside the brain
+    iter_scale: float = 1.0           # multiplier on the MGAC iteration budget N
 
 
 @dataclass
@@ -82,14 +89,14 @@ def _edge_stopping(G, mask):
     return np.where(mask, g, 0.0)
 
 
-def _candidate_threshold(J, mask):
+def _candidate_threshold(J, mask, classes=3, upper_frac=0.30):
     vals = J[mask]
     if vals.size == 0 or np.allclose(vals, vals[0]):
         return float(vals[0]) if vals.size else 0.0
     try:
-        t = filters.threshold_multiotsu(vals, classes=3)[-1]
-        if (vals > t).mean() > 0.30:  # upper class too large -> one more class
-            t = filters.threshold_multiotsu(vals, classes=4)[-1]
+        t = filters.threshold_multiotsu(vals, classes=classes)[-1]
+        if (vals > t).mean() > upper_frac:  # upper class too large -> one more class
+            t = filters.threshold_multiotsu(vals, classes=classes + 1)[-1]
     except ValueError:
         t = filters.threshold_otsu(vals)
     return float(t)
@@ -137,7 +144,7 @@ def amcd_segment(img, cfg: AMCDConfig = None, keep_stages=False, brain_mask=None
     t0 = time.perf_counter()
     h = max(img.shape)
     X, brain = preprocess(img, cfg.skull_stripped, cfg.diffusion_iter, cfg.use_clahe,
-                          brain_mask=brain_mask)
+                          brain_mask=brain_mask, clahe_clip=cfg.clahe_clip)
     if not brain.any():
         res_mask = np.zeros_like(brain)
         return AMCDResult(res_mask, False, 0.0, [], float("nan"), 0, 0,
@@ -160,13 +167,18 @@ def amcd_segment(img, cfg: AMCDConfig = None, keep_stages=False, brain_mask=None
     J = np.where(brain, J, 0.0)
 
     # --- 4. adaptive thresholding
-    t = _candidate_threshold(J, brain)
+    t = _candidate_threshold(J, brain, cfg.otsu_classes, cfg.otsu_upper_frac)
     cand = (J > t) & brain
     cand = ndi.binary_opening(cand, structure=morphology.disk(max(1, r_c)))
     cand = ndi.binary_fill_holes(cand)
 
     # --- 5. scoring / detection
     best, score, lab, scored = _score_regions(J, cand, brain, cfg)
+    if cfg.scoring == "largest" and scored:
+        # ablation: ignore the cue ranking and take the largest admissible component
+        areas = {lb: int((lab == lb).sum()) for _, lb, _ in scored}
+        best = max(areas, key=areas.get)
+        score = float(next(sc for sc, lb, _ in scored if lb == best))
     detected = best is not None and score >= cfg.det_threshold
     stages = {}
     if keep_stages:
@@ -192,8 +204,10 @@ def amcd_segment(img, cfg: AMCDConfig = None, keep_stages=False, brain_mask=None
         G = _multiscale_gradient(J, brain, grad_radii, cfg.multiscale_gradient)
         g = _edge_stopping(G, brain)
         init = ndi.binary_dilation(seed, structure=morphology.disk(d)) & brain
-        n_iter = int(np.clip(4 * d + 20, 20, cfg.max_iter))
-        thr_g = float(np.percentile(g[brain], 40))
+        # published rule N = clip(4d + 20, 20, max_iter); iter_scale rescales both N and its bounds
+        n_iter = int(np.clip(round(cfg.iter_scale * (4 * d + 20)),
+                             round(cfg.iter_scale * 20), round(cfg.iter_scale * cfg.max_iter)))
+        thr_g = float(np.percentile(g[brain], cfg.theta_q))
         ls = segmentation.morphological_geodesic_active_contour(
             g, n_iter, init_level_set=init.astype(np.int8),
             smoothing=cfg.smoothing, threshold=thr_g, balloon=-1)
