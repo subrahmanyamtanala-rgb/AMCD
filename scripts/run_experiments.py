@@ -139,6 +139,37 @@ NCGRID = {"CAL8": dict(_CAL8)}
 NCGRID.update({f"NC{ro:02d}{rc}": dict(_CAL8, fixed_r_o=ro, fixed_r_c=rc, use_clahe=False)
                for ro in (4, 6, 8, 10, 12, 16) for rc in (1, 2, 3)})
 
+# Seventh round (sixth review): calibration grid for two CLAHE-free pipelines (--suite simp).
+#   NC: full MCD without CLAHE.
+#   SP: simplified MCD = normalisation + filtering by reconstruction + adaptive multi-Otsu
+#       + binary opening + largest admissible component + post-processing
+#       (no diffusion, no CLAHE, no gradient/MGAC, no cue score).
+# scripts/freeze_configs.py chooses one cell per pipeline on the CALIBRATION patients
+# only and writes results/frozen_configs.json; --suite frozen then evaluates exactly
+# those configurations on any cohort (BraTS test patients, or an independent cohort).
+SIMPLE = dict(use_clahe=False, diffusion_iter=0, refine="none", scoring="largest")
+SIMP = {"CAL8": dict(_CAL8)}
+SIMP.update(NCGRID)
+SIMP.update({f"SP{ro:02d}{rc}": dict(_CAL8, fixed_r_o=ro, fixed_r_c=rc, **SIMPLE)
+             for ro in (4, 6, 8, 10, 12, 16) for rc in (1, 2, 3)})
+
+
+def _frozen_suite(path):
+    """Configurations frozen by scripts/freeze_configs.py, plus the reported MCD and
+    Otsu-rule variants of the simplified pipeline at its frozen radius."""
+    import json
+    fz = json.load(open(path))
+    out = {"MCD-reported": dict(_CAL8)}
+    for key in ("MCD-noCLAHE", "SMCD"):
+        out[key] = dict(fz[key]["config"])
+    sp = dict(fz["SMCD"]["config"])
+    out["SMCD-otsu3"] = dict(sp, otsu_upper_frac=1.01)  # never switches: always 3 classes
+    out["SMCD-otsu4"] = dict(sp, otsu_classes=4, otsu_upper_frac=1.01)  # always 4 classes
+    return out
+
+
+FROZEN_PATH = os.path.join(os.path.dirname(__file__), "..", "results", "frozen_configs.json")
+
 
 def _per_patient(make_iter, k, seed=0):
     """Patient-independent sample: k slices per patient (fixed seed).
@@ -185,6 +216,12 @@ def samples(args):
 
 
 def _samples_raw(args):
+    for smp in _samples_src(args):
+        smp["frozen_path"] = args.frozen
+        yield smp
+
+
+def _samples_src(args):
     if args.dataset == "figshare":
         yield from iter_figshare(args.root)
     elif args.dataset == "brats":
@@ -200,6 +237,16 @@ def _samples_raw(args):
                        skull_stripped=False, has_tumour=bool(gt.any()))
 
 
+def _contrast(img, gt):
+    """Tumour-to-brain contrast of the raw slice: (mean in tumour - mean in rest of brain)
+    / std in brain, on the non-zero (skull-stripped) support. NaN without a tumour."""
+    brain = img > 0
+    if not gt.any() or not (brain & ~gt).any():
+        return np.nan
+    v = img[brain].astype(float)
+    return float((img[gt & brain].mean() - img[brain & ~gt].mean()) / (v.std() + 1e-8))
+
+
 def process(sample, methods, ablation, suite="v1"):
     rows = []
     sk = sample["skull_stripped"]
@@ -208,8 +255,10 @@ def process(sample, methods, ablation, suite="v1"):
                 has_tumour=int(sample["has_tumour"]), gt_area=int(gt.sum()))
     table = {"review": REVIEW, "fixedgrid": FIXED_GRID, "scale2": SCALE2,
              "revision2": REVISION2, "ablate8": ABLATE8, "sens8": SENS8,
-             "cal8": CAL8, "iters8": ITERS8, "rg8": RG8, "ncgrid": NCGRID,
+             "cal8": CAL8, "iters8": ITERS8, "rg8": RG8, "ncgrid": NCGRID, "simp": SIMP,
              "res8": _res8(sample.get("resample", 1.0))}.get(suite, ABLATIONS)
+    if suite == "frozen":
+        table = _frozen_suite(sample.get("frozen_path", FROZEN_PATH))
     names = list(table) if ablation else ["AMCD"]
     bm = sample.get("brain_mask")
     for name in names:
@@ -224,7 +273,20 @@ def process(sample, methods, ablation, suite="v1"):
                          r_star=r.r_star, r_o=r.r_o, r_c=r.r_c, r_cand=r.r_cand,
                          runtime=r.runtime_s, **m,
                          **({"mgac_iters_run": r.mgac_iters_run, "mgac_stable_iter": r.mgac_stable_iter,
-                             "mgac_last_change": r.mgac_last_change, "mgac_area": r.mgac_area} if suite == "iters8" else {})))
+                             "mgac_last_change": r.mgac_last_change, "mgac_area": r.mgac_area} if suite == "iters8" else {}),
+                         **(dict(otsu_classes=r.otsu_classes, pred_area=int(r.raw_mask.sum()),
+                                 slice_index=sample.get("slice_index", -1), case_max_slice=sample.get("case_max_slice", -1),
+                                 gt_contrast=_contrast(sample["image"], gt)) if suite in ("frozen", "simp") else {})))
+    if suite == "frozen":  # baselines under the same protocol
+        from amcd.baselines import region_growing
+        for name, k, sg in (("RG-default", 1.5, 2.0), ("RG-calibrated", 2.0, 2.0)):
+            t0 = time.perf_counter()
+            pred = region_growing(sample["image"], skull_stripped=sk, brain_mask=bm, tol_k=k, sigma=sg)
+            m = all_metrics(pred, gt, sample["spacing"])
+            rows.append(dict(base, method=name, score=np.nan, detected=int(pred.any()), r_star=np.nan, r_o=np.nan,
+                             r_c=np.nan, r_cand=np.nan, runtime=time.perf_counter() - t0, **m,
+                             otsu_classes=-1, pred_area=int(pred.sum()), slice_index=sample.get("slice_index", -1),
+                             case_max_slice=sample.get("case_max_slice", -1), gt_contrast=_contrast(sample["image"], gt)))
     if suite == "rg8" and gt.any():
         from amcd.baselines import region_growing
         for sg in RG_SIGMA:
@@ -273,7 +335,9 @@ def main():
     ap.add_argument("--root", default="")
     ap.add_argument("--out", required=True)
     ap.add_argument("--modality", default="flair")
-    ap.add_argument("--slices", default="max", choices=["max", "all"])
+    ap.add_argument("--slices", default="max", choices=["max", "all", "brain"],
+                    help="brain: every slice with >= half the maximal brain area (label-free slice selection)")
+    ap.add_argument("--frozen", default=FROZEN_PATH, help="frozen configurations for --suite frozen")
     ap.add_argument("--n-negative", type=int, default=1)
     ap.add_argument("--n", type=int, default=20, help="synthetic only")
     ap.add_argument("--limit", type=int, default=0)
@@ -281,7 +345,7 @@ def main():
     ap.add_argument("--methods", nargs="*", default=None, help="subset of baselines")
     ap.add_argument("--no-ablation", action="store_true")
     ap.add_argument("--resume", action="store_true", help="append and skip already-processed slice IDs")
-    ap.add_argument("--suite", choices=["v1", "review", "fixedgrid", "scale2", "revision2", "ablate8", "sens8", "cal8", "iters8", "res8", "rg8", "ncgrid"], default="v1",
+    ap.add_argument("--suite", choices=["v1", "review", "fixedgrid", "scale2", "revision2", "ablate8", "sens8", "cal8", "iters8", "res8", "rg8", "ncgrid", "simp", "frozen"], default="v1",
                     help="v1: ablations A1-A5; review: F11/F21/F32/v2 matrix; fixedgrid: 15 fixed radii + v1/v2 (no asymmetry); scale2: r_o 6-20 + oracle per-slice radii")
     ap.add_argument("--resample", type=float, default=1.0,
                     help="BraTS only: resample slices by this factor (2 -> 0.5 mm, 0.5 -> 2 mm pixels)")

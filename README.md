@@ -73,10 +73,18 @@ BRATS=/data/BraTS2021_Training ./run_revision3.sh
 
 Results of that run are in `results/brats_{ablate8,iters8,sens8,cal8,rg8,res0.5,res2,shape}/` with the machine description in `results/environment.txt`; `python scripts/analyse_review3.py` regenerates the corresponding tables.
 
-**Round 6 (optional confirmation):** the ablations showed that CLAHE lowers Dice at (8, 1). `run_revision4.sh` runs an 18-cell radius grid without CLAHE (r_o in {4, 6, 8, 10, 12, 16} x r_c in {1, 2, 3}); the cell is chosen on calibration patients by a rule fixed in `scripts/analyse_review3.py` before the run (about 3-4 h):
+**Round 7 (sixth review): prespecified confirmation of a CLAHE-free pipeline.**
+
+1. `run_revision4.sh` calibrates two CLAHE-free pipelines on BraTS 2021 (full MCD without CLAHE; simplified MCD = reconstruction filter + adaptive multi-Otsu + largest component, no diffusion/CLAHE/active contour), freezes one radius pair per pipeline on the calibration patients only (`scripts/freeze_configs.py`, which drops test rows before computing anything, records a checksum and refuses to overwrite a freeze), and evaluates the frozen choice on BraTS (a contaminated estimate). About 4 h.
 
 ```
 BRATS=/data/BraTS2021_Training ./run_revision4.sh
+```
+
+2. `run_independent.sh` evaluates the frozen configurations, with no tuning, on an independent BraTS-format cohort (e.g. BraTS-Africa, BraTS 2023 file naming is supported), on the reference-selected slice and on a label-free slice chosen by the simplified pipeline's candidate score.
+
+```
+COHORT=/data/BraTS-Africa/Training ./run_independent.sh
 ```
 
 **Round 3** (extended radii r_o 6–20 and oracle per-slice radii on BraTS; Figshare only with validated brain masks):

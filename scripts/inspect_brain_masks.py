@@ -75,7 +75,7 @@ def main():
                 for ct in measure.find_contours(m.astype(float), 0.5):
                     ax.plot(ct[:, 1], ct[:, 0], c, lw=0.7)
             ax.set_title(f"{s['id']} ({s['label']})", fontsize=7)
-        fig.suptitle("cyan: brain mask, green: GT, red: AMCD", fontsize=9)
+        fig.suptitle("cyan: brain mask, green: reference, red: selected region (MCD, v1 configuration)", fontsize=9)
         fig.tight_layout()
         fig.savefig(os.path.join(a.out, f"montage_{k // 16:02d}.png"), dpi=110)
         plt.close(fig)

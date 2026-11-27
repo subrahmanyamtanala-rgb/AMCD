@@ -279,6 +279,24 @@ def main():
     R["two_level"] = dict(probe=pr, small=sm, q=q, area_thr=A, cal_dice=bestsel[0], dice=mu, lo=lo, hi=hi,
                           delta=dm, dlo=dl, dhi=dh, p=float(wilcoxon(d2[d2 != 0]).pvalue),
                           switched=float(use_small_t.mean()), n=int(len(two)))
+    # S5 failure modes by size tertile (tertile edges as in the subgroup table: test-patient areas)
+    ga = allfix.drop_duplicates("id").set_index("id").gt_area.reindex(test_ids)
+    e5 = np.quantile(ga, [0, 1 / 3, 2 / 3, 1])
+    t5 = pd.cut(ga, e5, labels=["Small", "Medium", "Large"], include_lowest=True)
+    gain = pv_all.loc[test_ids, sm] - pv_all.loc[test_ids, best]  # small radius minus calibrated, per patient
+    fm = {}
+    for tt in ["Small", "Medium", "Large"]:
+        ids = t5[t5 == tt].index
+        sw = use_small_t.loc[ids]
+        g = gain.loc[ids]
+        fm[tt] = dict(n=int(len(ids)), switched=float(sw.mean()),
+                      switched_and_worse=float(((g < 0) & sw).sum() / max(sw.sum(), 1)),
+                      switched_and_better=float(((g > 0) & sw).sum() / max(sw.sum(), 1)),
+                      not_switched_but_small_better=float(((g > 0) & ~sw).sum() / max((~sw).sum(), 1)),
+                      mean_change=float(np.where(sw, g, 0).mean()),
+                      probe_dice_when_switched=float(pv_all.loc[ids, pr][sw].median()) if sw.any() else np.nan,
+                      probe_area_ratio_when_switched=float((pa_all.loc[ids, pr][sw] / ga.loc[ids][sw]).median()) if sw.any() else np.nan)
+    R["two_level_failure"] = fm
 
     # ---- subgroup statistics by size tertile ----
     edges_t = np.quantile(test[test.name == "CAL"].gt_area, [0, 1 / 3, 2 / 3, 1])

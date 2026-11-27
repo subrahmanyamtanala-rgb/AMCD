@@ -69,6 +69,7 @@ class AMCDResult:
     mgac_stable_iter: int = -1     # first iteration after which the level set no longer changes (-1: never)
     mgac_last_change: int = -1     # pixels changed in the last MGAC iteration
     mgac_area: int = -1            # area of the final MGAC level set (pixels)
+    otsu_classes: int = 0          # multi-Otsu classes actually used for the candidate threshold
 
 
 def _multiscale_gradient(J, mask, radii, use_ms=True):
@@ -94,17 +95,27 @@ def _edge_stopping(G, mask):
     return np.where(mask, g, 0.0)
 
 
-def _candidate_threshold(J, mask, classes=3, upper_frac=0.30):
+def _candidate_threshold_k(J, mask, classes=3, upper_frac=0.30):
+    """Upper multi-Otsu threshold on J inside the mask, and the number of classes used.
+    Rule: K = `classes` (3); if the share of mask pixels above the top threshold exceeds
+    `upper_frac` (0.30), K = classes + 1 and its top threshold is used. Falls back to the
+    two-class Otsu threshold if the histogram has too few distinct values."""
     vals = J[mask]
     if vals.size == 0 or np.allclose(vals, vals[0]):
-        return float(vals[0]) if vals.size else 0.0
+        return (float(vals[0]) if vals.size else 0.0), 1
+    k = classes
     try:
         t = filters.threshold_multiotsu(vals, classes=classes)[-1]
         if (vals > t).mean() > upper_frac:  # upper class too large -> one more class
             t = filters.threshold_multiotsu(vals, classes=classes + 1)[-1]
+            k = classes + 1
     except ValueError:
-        t = filters.threshold_otsu(vals)
-    return float(t)
+        t, k = filters.threshold_otsu(vals), 2
+    return float(t), k
+
+
+def _candidate_threshold(J, mask, classes=3, upper_frac=0.30):
+    return _candidate_threshold_k(J, mask, classes, upper_frac)[0]
 
 
 def _score_regions(J, cand, brain, cfg):
@@ -172,7 +183,7 @@ def amcd_segment(img, cfg: AMCDConfig = None, keep_stages=False, brain_mask=None
     J = np.where(brain, J, 0.0)
 
     # --- 4. adaptive thresholding
-    t = _candidate_threshold(J, brain, cfg.otsu_classes, cfg.otsu_upper_frac)
+    t, k_otsu = _candidate_threshold_k(J, brain, cfg.otsu_classes, cfg.otsu_upper_frac)
     cand = (J > t) & brain
     cand = ndi.binary_opening(cand, structure=morphology.disk(max(1, r_c)))
     cand = ndi.binary_fill_holes(cand)
@@ -262,7 +273,7 @@ def amcd_segment(img, cfg: AMCDConfig = None, keep_stages=False, brain_mask=None
     if keep_stages:
         stages.update(grad_radii=grad_radii, band=d)
     return AMCDResult(final, bool(detected), score, contours, r_star, r_o, r_c,
-                      time.perf_counter() - t0, stages, raw_mask=ref, r_cand=r_cand, **mgac_stats)
+                      time.perf_counter() - t0, stages, raw_mask=ref, r_cand=r_cand, otsu_classes=k_otsu, **mgac_stats)
 
 
 def config_dict(cfg):

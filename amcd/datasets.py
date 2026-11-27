@@ -57,6 +57,11 @@ def iter_brats(root, modality="flair", slices="max", min_area=100,
     for c in cases:
         im_p = glob.glob(os.path.join(c, f"*_{modality}.nii*"))
         sg_p = glob.glob(os.path.join(c, "*_seg.nii*"))
+        if not im_p:  # BraTS 2023+ naming (e.g. BraTS-Africa): <case>-t2f.nii.gz, <case>-seg.nii.gz
+            alias = {"flair": "t2f", "t1ce": "t1c", "t1": "t1n", "t2": "t2w"}.get(modality, modality)
+            im_p = glob.glob(os.path.join(c, f"*-{alias}.nii*"))
+        if not sg_p:
+            sg_p = glob.glob(os.path.join(c, "*-seg.nii*"))
         if not im_p or not sg_p:
             continue
         vol = np.asanyarray(nib.load(im_p[0]).dataobj).astype(np.float64)
@@ -66,6 +71,12 @@ def iter_brats(root, modality="flair", slices="max", min_area=100,
         brain_area = (vol > 0).sum(axis=(0, 1))
         if slices == "max":
             idx = [int(np.argmax(area))]
+        elif slices == "brain":
+            # label-free candidate slices: every axial slice with at least half of the
+            # case's maximal brain area (tumour present or not); used to choose a slice
+            # by the pipeline's own candidate score instead of the reference labels
+            idx = sorted(set(int(k) for k in np.where(brain_area >= 0.5 * brain_area.max())[0])
+                         | ({int(np.argmax(area))} if area.max() > 0 else set()))
         else:
             idx = [int(k) for k in np.where(area >= min_area)[0]]
         cid = os.path.basename(c)
@@ -73,9 +84,9 @@ def iter_brats(root, modality="flair", slices="max", min_area=100,
             im_k, ms_k = _resample(np.rot90(vol[:, :, k]), np.rot90(seg[:, :, k]), resample)
             yield dict(id=f"{cid}_z{k:03d}", image=im_k, mask=ms_k, label="glioma", patient=cid,
                        spacing=tuple(float(s) / resample for s in sp), skull_stripped=True,
-                       has_tumour=True)
+                       has_tumour=bool(ms_k.any()), slice_index=k, case_max_slice=int(np.argmax(area)))
         neg = np.where((area == 0) & (brain_area > 0.5 * brain_area.max()))[0]
-        if n_negative and neg.size:
+        if n_negative and neg.size and slices != "brain":
             for k in rng.choice(neg, size=min(n_negative, neg.size), replace=False):
                 k = int(k)
                 im_k, ms_k = _resample(np.rot90(vol[:, :, k]), np.zeros_like(np.rot90(seg[:, :, k])), resample)

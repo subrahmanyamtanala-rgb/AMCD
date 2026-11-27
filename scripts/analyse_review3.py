@@ -89,7 +89,7 @@ def compare(path, rng, caption, label, R, key, show_time=True):
                    assd=float(g.assd.mean()), assd_med=float(g.assd.median()), runtime=float(g.runtime.mean()),
                    n=int(len(g)), n_boundary=int(g.hd95.notna().sum()), cal_dice=float(calm.get(m, np.nan)))
         if m == "CAL8":
-            dtxt, rtxt, ntxt = "--", "--", "--"
+            dtxt, rtxt, ntxt = "--", "--", "-- & --"
         else:
             dd = (piv[m] - piv["CAL8"]).dropna()
             dm, dl, dh = ci(dd, rng)
@@ -97,7 +97,9 @@ def compare(path, rng, caption, label, R, key, show_time=True):
             dtxt = f"{dm:+.3f} [{dl:+.3f}, {dh:+.3f}]"
             rtxt = f"{row['rbc']:+.2f}"
             row["n_changed"] = int((dd.abs() > 1e-12).sum())
-            ntxt = str(row["n_changed"])
+            nb, nbl, nbh = ci(np.sign(dd.where(dd.abs() > 1e-12, 0.0)))
+            row.update(net_better=nb, net_better_lo=nbl, net_better_hi=nbh)
+            ntxt = f"{nb:+.2f} [{nbl:+.2f}, {nbh:+.2f}] & {row['n_changed']}"
         out[m] = row
         tt = f" & {g.runtime.mean():.2f}" if show_time else ""
         body.append(f"{LAB.get(m, m)} & {mu:.3f} [{lo:.3f}, {hi:.3f}] & {g.dice.median():.3f} & "
@@ -108,11 +110,11 @@ def compare(path, rng, caption, label, R, key, show_time=True):
     R[key] = out
     tex = "\n".join([r"\begin{sidewaystable}", r"\centering", f"\\caption{{{caption}}}", f"\\label{{{label}}}",
                      r"\small", r"\setlength{\tabcolsep}{4pt}",
-                     r"\resizebox{\textheight}{!}{%", r"\begin{tabular}{l" + "c" * (10 if show_time else 9) + "}", r"\toprule",
-                     r" & \multicolumn{8}{c}{Test patients ($n=988$)} & Cal. ($n=263$)" + (" &" if show_time else "") + r" \\",
-                     r"\cmidrule(lr){2-9}\cmidrule(lr){10-10}",
-                     r"Variant & Mean Dice [95\% CI] & Median & HD95 & ASSD & $\Delta$Dice [95\% CI] & Changed & $r_{rb}$ & $p$ (Holm) & Mean Dice" + (r" & Time (s)" if show_time else "") + r" \\",
-                     r" & & & (mm) & (mm) & & & & & \\" if not show_time else r" & & & (mm) & (mm) & & & & & & \\",
+                     r"\resizebox{\textheight}{!}{%", r"\begin{tabular}{l" + "c" * (11 if show_time else 10) + "}", r"\toprule",
+                     r" & \multicolumn{6}{c}{All test patients ($n=988$)} & \multicolumn{3}{c}{Patients whose Dice changed} & Cal. ($n=263$)" + (" &" if show_time else "") + r" \\",
+                     r"\cmidrule(lr){2-7}\cmidrule(lr){8-10}\cmidrule(lr){11-11}",
+                     r"Variant & Mean Dice [95\% CI] & Median & HD95 & ASSD & $\Delta$Dice [95\% CI] & Net better [95\% CI] & $n$ & $r_{rb}$ & $p$ (Holm) & Mean Dice" + (r" & Time (s)" if show_time else "") + r" \\",
+                     r" & & & (mm) & (mm) & & & & & & \\" if not show_time else r" & & & (mm) & (mm) & & & & & & & \\",
                      r"\midrule", *body, r"\bottomrule", r"\end{tabular}}", r"\end{sidewaystable}"])
     return tex + "\n"
 
@@ -383,12 +385,12 @@ def main():
     p = os.path.join(a.results, "brats_ablate8")
     if os.path.exists(os.path.join(p, "per_slice.csv")):
         open(os.path.join(a.tables, "tab_ablate8.tex"), "w").write(compare(
-            p, rng, "Component ablations at the calibrated operating point. $\\Delta$Dice: variant minus calibrated MCD on the test patients, paired, with bootstrap 95\\% CI. Changed: test patients whose Dice differs from the calibrated MCD; $r_{rb}$ and the Holm-corrected paired Wilcoxon $p$ (within this table) are computed on those patients only. Cal.\\ Dice: mean on the calibration patients. Time: mean wall-clock seconds per slice in this run (parallel workers on the machine in Section~\\ref{sec:setup}); indicative only.",
+            p, rng, "Component ablations at the calibrated operating point. $\\Delta$Dice: variant minus calibrated MCD on the test patients, paired, with bootstrap 95\\% CI. Net better: share of all 988 test patients improved minus share worsened (ties count as zero), the full-cohort paired effect, with bootstrap 95\\% CI. $n$: patients whose Dice changed; $r_{rb}$ and the paired Wilcoxon $p$ are computed on them only (the Wilcoxon test discards zero differences), so $r_{rb}$ describes the changed subset, not the cohort. Holm family: the eight comparisons with the calibrated MCD in this table. Cal.\\ Dice: mean on the calibration patients. Time: mean wall-clock seconds per slice in this run (parallel workers on the machine in Section~\\ref{sec:setup}); indicative only.",
             "tab:ablate8", R, "ablate8"))
     p = os.path.join(a.results, "brats_sens8")
     if os.path.exists(os.path.join(p, "per_slice.csv")):
         open(os.path.join(a.tables, "tab_sens8.tex"), "w").write(compare(
-            p, rng, "Sensitivity of the calibrated MCD to its fixed parameters (one parameter changed at a time). Columns as in Table~\\ref{tab:ablate8}.",
+            p, rng, "Sensitivity of the calibrated MCD to its fixed parameters (one parameter changed at a time). Columns as in Table~\\ref{tab:ablate8}; Holm family: the thirteen comparisons with the calibrated MCD in this table.",
             "tab:sens8", R, "sens8", show_time=False))
     p = os.path.join(a.results, "brats_cal8")
     if os.path.exists(os.path.join(p, "per_slice.csv")):

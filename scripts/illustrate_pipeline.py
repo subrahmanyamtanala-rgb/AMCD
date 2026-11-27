@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Illustrate the AMCD processing stages on a SYNTHETIC phantom (Fig. 2 and
-Fig. 3 of the manuscript). These figures show what each stage does; they are
+"""Illustrate the MCD processing stages on a SYNTHETIC phantom at the calibrated
+operating point (r_o, r_c) = (8, 1), the configuration reported in the scale study. These figures show what each stage does; they are
 not evidence of segmentation accuracy on clinical data."""
 import os
 import sys
@@ -22,17 +22,18 @@ out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file_
 os.makedirs(out, exist_ok=True)
 
 img, gt = synthetic_phantom(256, seed=3)
-r = amcd_segment(img, AMCDConfig(), keep_stages=True)
+CAL8 = AMCDConfig(adaptive_se=False, fixed_r_o=8, fixed_r_c=1, use_asymmetry=False)
+r = amcd_segment(img, CAL8, keep_stages=True)
 S = r.stages
 panels = [
     ("(a) input (synthetic)", img, "gray"),
     ("(b) brain mask", S["brain"], "gray"),
     ("(c) diffusion + CLAHE", S["pre"], "gray"),
     (f"(d) ASF by reconstr., $r_o$={r.r_o}", S["asf"], "gray"),
-    ("(e) adaptive threshold", S["cand"], "gray"),
+    (f"(e) multi-Otsu, opened ($r_c$={r.r_c})", S["cand"], "gray"),
     ("(f) multi-scale gradient $G$", S["G"], "magma"),
     ("(g) edge-stopping map $g$", S["g"], "viridis"),
-    ("(h) final contour", img, "gray"),
+    ("(h) band $u_0$, result, reference", img, "gray"),
 ]
 fig, axs = plt.subplots(2, 4, figsize=(7.2, 3.9))
 for ax, (t, v, cm) in zip(axs.ravel(), panels):
