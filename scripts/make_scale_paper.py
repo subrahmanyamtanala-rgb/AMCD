@@ -219,7 +219,7 @@ def main():
                     f"{100 * D['win']:.0f} / {100 * D['loss']:.0f} & {fp(R[f'test_{m}']['p_holm'])} \\\\")
     open(os.path.join(a.out_tables, "tab_diff.tex"), "w").write(tex_table(
         "Paired Dice differences, calibrated MCD minus each method, on the 988 test patients: mean with bootstrap 95\\% CI, matched-pairs rank-biserial correlation $r_{rb}$ (effect size, $-1$ to $1$) with bootstrap 95\\% CI, share of patients where the calibrated MCD is better / worse (\\%), and Holm-corrected Wilcoxon $p$.",
-        "tab:diff", "lcccc", r"Comparison & $\Delta$Dice [95\% CI] & $r_{rb}$ [95\% CI] & Better / worse (\%) & $p$ \\", body))
+        "tab:diff", r">{\raggedright\arraybackslash}p{3.6cm}cccc", r"Comparison & $\Delta$Dice [95\% CI] & $r_{rb}$ [95\% CI] & Better/worse (\%) & $p$ \\", body, resize=True))
 
     # ---- split manifest and cohort flow ----
     mm = main_[main_.method == "AMCD"][["id", "patient", "has_tumour"]].copy()
@@ -343,7 +343,7 @@ def main():
         body.append(f"{lab[m]} & {rr} & {mu:.3f} [{lo:.3f}, {hi:.3f}] & {d.mean():+.3f} & {fp(p)} \\\\")
     open(os.path.join(a.out_tables, "tab_oracle.tex"), "w").write(tex_table(
         "Ground-truth-informed scale selection on the test patients (exploratory; not a method). Top row: for each patient the best of all fixed $(r_o,r_c)$ cells, an upper bound within the tested grid. Other rows: size-based rules from the reference equivalent radius $R_{eq}=\\sqrt{|T|/\\pi}$. $r_o$: median (IQR) over slices. $\\Delta$ and $p$ (uncorrected paired Wilcoxon) are relative to the calibrated radius.",
-        "tab:oracle", "lcccc", r"Scale rule & $r_o$ & Dice [95\% CI] & $\Delta$ & $p$ \\", body))
+        "tab:oracle", "lcccc", r"Scale rule & $r_o$ & Dice [95\% CI] & $\Delta$ & $p$ \\", body, resize=True))
 
     # ---- Table: size strata ----
     edges = np.quantile(test[test.name == "CAL"].gt_area, [0, 1 / 3, 2 / 3, 1])

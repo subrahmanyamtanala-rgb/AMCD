@@ -71,6 +71,14 @@ It runs the brain-mask diagnostic, the fixed-radius grid (15 cells) with the glo
 BRATS=/data/BraTS2021_Training ./run_revision3.sh
 ```
 
+Results of that run are in `results/brats_{ablate8,iters8,sens8,cal8,rg8,res0.5,res2,shape}/` with the machine description in `results/environment.txt`; `python scripts/analyse_review3.py` regenerates the corresponding tables.
+
+**Round 6 (optional confirmation):** the ablations showed that CLAHE lowers Dice at (8, 1). `run_revision4.sh` runs an 18-cell radius grid without CLAHE (r_o in {4, 6, 8, 10, 12, 16} x r_c in {1, 2, 3}); the cell is chosen on calibration patients by a rule fixed in `scripts/analyse_review3.py` before the run (about 3-4 h):
+
+```
+BRATS=/data/BraTS2021_Training ./run_revision4.sh
+```
+
 **Round 3** (extended radii r_o 6–20 and oracle per-slice radii on BraTS; Figshare only with validated brain masks):
 ```bash
 BRATS=/data/BraTS2021_Training ./run_revision2.sh

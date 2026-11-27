@@ -24,8 +24,8 @@ B, SEED = 2000, 0
 LAB = {"CAL8": r"\textbf{Calibrated MCD} $(8,1)$", "CAL8-noRecon": "plain opening/closing (no reconstruction)",
        "CAL8-noMGAC": "no MGAC refinement (seed only)", "CAL8-singleGrad": "single-scale $3\\times3$ gradient",
        "CAL8-noCLAHE": "no CLAHE", "CAL8-noDiffusion": "no Perona--Malik diffusion",
-       "CAL8-largestComp": "largest component instead of cue score", "CAL8-rc2": "closing radius $r_c=2$",
-       "CAL8-rc3": "closing radius $r_c=3$", "S-clahe0.005": "CLAHE clip 0.005", "S-clahe0.02": "CLAHE clip 0.02",
+       "CAL8-largestComp": "largest component instead of cue score", "CAL8-rc2": "candidate-cleaning radius $r_c=2$",
+       "CAL8-rc3": "candidate-cleaning radius $r_c=3$", "S-clahe0.005": "CLAHE clip 0.005", "S-clahe0.02": "CLAHE clip 0.02",
        "S-clahe0.03": "CLAHE clip 0.03", "S-otsu3fixed": "always 3 Otsu classes", "S-otsu4fixed": "always 4 Otsu classes",
        "S-minarea0.001": "min.\\ component area $0.001|B|$", "S-minarea0.004": "min.\\ component area $0.004|B|$",
        "S-theta30": "balloon threshold $Q_{0.30}$", "S-theta50": "balloon threshold $Q_{0.50}$",
@@ -38,6 +38,10 @@ def is_cal(df):
 
 
 def ci(x, rng=None):
+    """Mean with bootstrap 95% CI. The resampling seed is derived from the values in
+    patient order, so the same result has the same interval in every table."""
+    if isinstance(x, pd.Series):
+        x = x.sort_index()
     x = np.asarray(x, float)
     x = x[~np.isnan(x)]
     rng = np.random.default_rng(int(hashlib.md5(np.round(x, 10).tobytes()).hexdigest()[:8], 16))
@@ -64,10 +68,11 @@ def fp(p):
     return "--" if p is None or np.isnan(p) else (r"$<10^{-4}$" if p < 1e-4 else f"{p:.3f}")
 
 
-def compare(path, rng, caption, label, R, key):
+def compare(path, rng, caption, label, R, key, show_time=True):
     d = pd.read_csv(os.path.join(path, "per_slice.csv"))
     d = d[(d.has_tumour == 1)]
     t = d[~is_cal(d)]
+    calm = d[is_cal(d)].groupby("method").dice.mean()
     piv = t.pivot(index="id", columns="method", values="dice")
     meths = ["CAL8"] + [m for m in piv.columns if m != "CAL8"]
     pv = {}
@@ -78,32 +83,37 @@ def compare(path, rng, caption, label, R, key):
     body, out = [], {}
     for m in meths:
         g = t[t.method == m]
-        mu, lo, hi = ci(g.dice, rng)
+        mu, lo, hi = ci(g.set_index('id').dice, rng)
         row = dict(dice=mu, lo=lo, hi=hi, median=float(g.dice.median()), sens=float(g.sensitivity.mean()),
                    prec=float(g.precision.mean()), hd95=float(g.hd95.mean()), hd95_med=float(g.hd95.median()),
                    assd=float(g.assd.mean()), assd_med=float(g.assd.median()), runtime=float(g.runtime.mean()),
-                   n=int(len(g)), n_boundary=int(g.hd95.notna().sum()))
+                   n=int(len(g)), n_boundary=int(g.hd95.notna().sum()), cal_dice=float(calm.get(m, np.nan)))
         if m == "CAL8":
-            dtxt, rtxt = "--", "--"
+            dtxt, rtxt, ntxt = "--", "--", "--"
         else:
             dd = (piv[m] - piv["CAL8"]).dropna()
             dm, dl, dh = ci(dd, rng)
             row.update(delta=dm, dlo=dl, dhi=dh, rbc=rbc(dd.values), p_holm=adj.get(m))
             dtxt = f"{dm:+.3f} [{dl:+.3f}, {dh:+.3f}]"
             rtxt = f"{row['rbc']:+.2f}"
+            row["n_changed"] = int((dd.abs() > 1e-12).sum())
+            ntxt = str(row["n_changed"])
         out[m] = row
-        body.append(f"{LAB.get(m, m)} & {len(g)} & {mu:.3f} [{lo:.3f}, {hi:.3f}] & {g.dice.median():.3f} & "
-                    f"{g.sensitivity.mean():.3f} & {g.precision.mean():.3f} & {g.hd95.median():.1f} & "
-                    f"{g.assd.median():.1f} & {dtxt} & {rtxt} & {fp(adj.get(m))} & {g.runtime.mean():.2f} \\\\")
+        tt = f" & {g.runtime.mean():.2f}" if show_time else ""
+        body.append(f"{LAB.get(m, m)} & {mu:.3f} [{lo:.3f}, {hi:.3f}] & {g.dice.median():.3f} & "
+                    f"{g.hd95.median():.1f} & "
+                    f"{g.assd.median():.1f} & {dtxt} & {ntxt} & {rtxt} & {fp(adj.get(m))} & {calm.get(m, np.nan):.3f}{tt} \\\\")
         if m == "CAL8":
             body.append(r"\midrule")
     R[key] = out
-    tex = "\n".join([r"\begin{table*}[t]", r"\centering", f"\\caption{{{caption}}}", f"\\label{{{label}}}",
-                     r"\footnotesize", r"\setlength{\tabcolsep}{3pt}", r"\resizebox{\linewidth}{!}{%",
-                     r"\begin{tabular}{lccccccccccc}", r"\toprule",
-                     r"Variant & $n$ & Mean Dice [95\% CI] & Median & Sens. & Prec. & HD95 & ASSD & $\Delta$Dice [95\% CI] & $r_{rb}$ & $p$ (Holm) & Time (s) \\",
-                     r" & & & & & & \multicolumn{2}{c}{(median, mm)} & & & & \\",
-                     r"\midrule", *body, r"\bottomrule", r"\end{tabular}}", r"\end{table*}"])
+    tex = "\n".join([r"\begin{sidewaystable}", r"\centering", f"\\caption{{{caption}}}", f"\\label{{{label}}}",
+                     r"\small", r"\setlength{\tabcolsep}{4pt}",
+                     r"\resizebox{\textheight}{!}{%", r"\begin{tabular}{l" + "c" * (10 if show_time else 9) + "}", r"\toprule",
+                     r" & \multicolumn{8}{c}{Test patients ($n=988$)} & Cal. ($n=263$)" + (" &" if show_time else "") + r" \\",
+                     r"\cmidrule(lr){2-9}\cmidrule(lr){10-10}",
+                     r"Variant & Mean Dice [95\% CI] & Median & HD95 & ASSD & $\Delta$Dice [95\% CI] & Changed & $r_{rb}$ & $p$ (Holm) & Mean Dice" + (r" & Time (s)" if show_time else "") + r" \\",
+                     r" & & & (mm) & (mm) & & & & & \\" if not show_time else r" & & & (mm) & (mm) & & & & & & \\",
+                     r"\midrule", *body, r"\bottomrule", r"\end{tabular}}", r"\end{sidewaystable}"])
     return tex + "\n"
 
 
@@ -121,6 +131,7 @@ def detection(path, rng, R):
     fp_, fn = int((pr & (y == 0)).sum()), int((~pr & (y == 1)).sum())
     up = t.patient.unique()
     grp = {p: v for p, v in t.groupby("patient")}
+    rng = np.random.default_rng(int(hashlib.md5(np.round(s, 10).tobytes()).hexdigest()[:8], 16))
     bs = []
     for _ in range(B):
         x = pd.concat([grp[p] for p in rng.choice(up, len(up))])
@@ -140,7 +151,7 @@ def iters_table(path, rng, R):
     order = sorted(t.method.unique(), key=lambda m: int(m.split("N")[-1]) if "-N" in m else 36)
     for m in order:
         g = t[t.method == m]
-        mu, lo, hi = ci(g.dice, rng)
+        mu, lo, hi = ci(g.set_index('id').dice, rng)
         n = int(m.split("N")[-1]) if "-N" in m else 36
         stab = rel = np.nan
         if "mgac_stable_iter" in g:
@@ -173,7 +184,7 @@ def resolution_table(results, rng, R):
             g = t[t.method == m]
             if g.empty:
                 continue
-            mu, lo, hi = ci(g.dice, rng)
+            mu, lo, hi = ci(g.set_index('id').dice, rng)
             out[f"{f}_{m}"] = dict(dice=mu, lo=lo, hi=hi, r_o=int(g.r_o.iloc[0]), r_c=int(g.r_c.iloc[0]))
             body.append(f"{1 / float(f):.2f} & {m.replace('CAL8-', '')} & $({int(g.r_o.iloc[0])},{int(g.r_c.iloc[0])})$ & {mu:.3f} [{lo:.3f}, {hi:.3f}] \\\\")
         body.append(r"\midrule")
@@ -244,7 +255,7 @@ def rg_table(path, rng, R):
     for m, name in (("RG-k1.50-s2", "Region growing, published setting ($1.5\\sigma_B$, $\\sigma=2$)"),
                     (best, "Region growing, calibrated ($k={}$, $\\sigma={}$)".format(*[float(x[1:]) for x in best.split("-")[1:]])), ("CAL8", "Calibrated MCD $(8,1)$")):
         g = t[t.method == m]
-        mu, lo, hi = ci(g.dice, rng)
+        mu, lo, hi = ci(g.set_index('id').dice, rng)
         dd = (piv["CAL8"] - piv[m]).dropna()
         row = dict(dice=mu, lo=lo, hi=hi, median=float(g.dice.median()), hd95_med=float(g.hd95.median()),
                    assd_med=float(g.assd.median()), n=int(len(g)))
@@ -266,6 +277,101 @@ def rg_table(path, rng, R):
                       r"\midrule", *body, r"\bottomrule", r"\end{tabular}}", r"\end{table*}"]) + "\n"
 
 
+def clahe_tertiles(results, rng, R):
+    """Exploratory: CLAHE variants against both region-growing settings within the
+    tumour-area tertiles used in the scale paper (edges from the test patients)."""
+    fr = []
+    for sub, keep in (("brats_ablate8", ("CAL8", "CAL8-noCLAHE")), ("brats_sens8", ("S-clahe0.005",)),
+                      ("brats_rg8", ("RG-k1.50-s2", None))):
+        p = os.path.join(results, sub, "per_slice.csv")
+        if not os.path.exists(p):
+            return None
+        d = pd.read_csv(p)
+        d = d[d.has_tumour == 1]
+        if sub == "brats_rg8":
+            best = R.get("rg8", {}).get("best_on_cal", "RG-k2.00-s2")
+            keep = ("RG-k1.50-s2", best)
+        fr.append(d[d.method.isin(keep)])
+    d = pd.concat(fr, ignore_index=True)
+    t = d[~is_cal(d)]
+    piv = t.pivot(index="id", columns="method", values="dice")
+    area = t[t.method == "CAL8"].set_index("id").gt_area
+    edges = np.quantile(area, [0, 1 / 3, 2 / 3, 1])
+    tert = pd.cut(area, edges, labels=["Small", "Medium", "Large"], include_lowest=True)
+    best = [c for c in piv.columns if c.startswith("RG-") and c != "RG-k1.50-s2"][0]
+    cols = [("CAL8", "MCD, CLAHE 0.01"), ("S-clahe0.005", "MCD, CLAHE 0.005"), ("CAL8-noCLAHE", "MCD, no CLAHE"),
+            ("RG-k1.50-s2", "RG, default"), (best, "RG, calibrated")]
+    out = {"edges": [float(e) for e in edges]}
+    groups = ["Small", "Medium", "Large"]
+    idx = {tt: tert[tert == tt].index for tt in groups}
+    rows_d, rows_m = [], []
+    for m, name in cols:
+        cells = []
+        for tt in groups:
+            mu, lo, hi = ci(piv.loc[idx[tt], m])
+            out[f"{tt}_{m}"] = dict(dice=mu, lo=lo, hi=hi, n=int(len(idx[tt])))
+            cells.append(f"{mu:.3f} [{lo:.3f}, {hi:.3f}]")
+        rows_m.append(f"{name} & " + " & ".join(cells) + r" \\")
+    for ref, name in (("RG-k1.50-s2", "RG, default"), (best, "RG, calibrated"), ("CAL8", "MCD, CLAHE 0.01")):
+        cells = []
+        for tt in groups:
+            dd = (piv.loc[idx[tt], "CAL8-noCLAHE"] - piv.loc[idx[tt], ref]).dropna()
+            dm, dl, dh = ci(dd)
+            p = float(wilcoxon(dd[dd != 0]).pvalue)
+            out[f"{tt}_noCLAHE_minus_{ref}"] = dict(delta=dm, lo=dl, hi=dh, rbc=rbc(dd.values), p=p)
+            cells.append(f"{dm:+.3f} [{dl:+.3f}, {dh:+.3f}]; {fp(p)}")
+        rows_d.append(f"\\quad {name} & " + " & ".join(cells) + r" \\")
+    for tt in groups:
+        dd = (piv.loc[idx[tt], "CAL8"] - piv.loc[idx[tt], best]).dropna()
+        dm, dl, dh = ci(dd)
+        out[f"{tt}_CAL8_minus_{best}"] = dict(delta=dm, lo=dl, hi=dh, rbc=rbc(dd.values), p=float(wilcoxon(dd[dd != 0]).pvalue))
+    R["clahe_tertiles"] = out
+    n = {tt: len(idx[tt]) for tt in groups}
+    return "\n".join([r"\begin{table}[t]", r"\centering",
+                      f"\\caption{{Exploratory: Dice within tumour-area tertiles of the test patients (boundaries {edges[1]:.0f} and {edges[2]:.0f}~mm$^2$, as in Table~\\ref{{tab:size_stats}}) for the calibrated MCD $(8,1)$ with CLAHE clip limit 0.01 (as reported), 0.005 or without CLAHE, and for region growing (RG) with the default and the calibrated tolerance. Lower block: paired differences of the MCD without CLAHE; bootstrap 95\\% CI; uncorrected paired Wilcoxon $p$. The radius was not re-calibrated without CLAHE.}}",
+                      r"\label{tab:clahe_tert}", r"\footnotesize", r"\setlength{\tabcolsep}{3pt}", r"\resizebox{\linewidth}{!}{%",
+                      r"\begin{tabular}{lccc}", r"\toprule",
+                      f"Method & Small ($n={n['Small']}$) & Medium ($n={n['Medium']}$) & Large ($n={n['Large']}$) \\\\",
+                      r"\midrule", *rows_m, r"\midrule", r"MCD without CLAHE minus \dots & & & \\", *rows_d,
+                      r"\bottomrule", r"\end{tabular}}", r"\end{table}"]) + "\n"
+
+
+def ncgrid_table(path, rng, R):
+    """Radius grid without CLAHE: cell chosen on calibration patients (rule fixed before
+    the run), then compared paired on the test patients."""
+    d = pd.read_csv(os.path.join(path, "per_slice.csv"))
+    d = d[d.has_tumour == 1]
+    cal, t = d[is_cal(d)], d[~is_cal(d)]
+    cells = sorted(m for m in d.method.unique() if m.startswith("NC"))
+    cm = cal[cal.method.isin(cells)].groupby("method").dice.mean()
+    best = sorted(cells, key=lambda m: (-round(cm[m], 6), int(m[2:4]), int(m[4])))[0]
+    tm = t[t.method.isin(cells)].groupby("method").dice.mean()
+    piv = t.pivot(index="id", columns="method", values="dice")
+    g = t[t.method == best].set_index("id")
+    mu, lo, hi = ci(g.dice)
+    dd = (piv[best] - piv["CAL8"]).dropna()
+    dm, dl, dh = ci(dd)
+    out = dict(best=best, r_o=int(best[2:4]), r_c=int(best[4]), cal_dice=float(cm[best]), dice=mu, lo=lo, hi=hi,
+               median=float(g.dice.median()), hd95_med=float(g.hd95.median()), assd_med=float(g.assd.median()),
+               minus_cal8=dm, minus_cal8_lo=dl, minus_cal8_hi=dh, rbc=rbc(dd.values),
+               p=float(wilcoxon(dd[dd != 0]).pvalue), grid_cal=cm.round(4).to_dict(), grid_test=tm.round(4).to_dict())
+    R["ncgrid"] = out
+    ros, rcs = (4, 6, 8, 10, 12, 16), (1, 2, 3)
+    body = []
+    for rc in rcs:
+        row = []
+        for ro in ros:
+            m = f"NC{ro:02d}{rc}"
+            txt = f"{cm[m]:.3f} / {tm[m]:.3f}"
+            row.append(r"\textbf{" + txt + "}" if m == best else txt)
+        body.append(f"$r_c={rc}$ & " + " & ".join(row) + r" \\")
+    return "\n".join([r"\begin{table*}[t]", r"\centering",
+                      f"\\caption{{Radius grid without CLAHE: mean Dice on calibration / test patients. The cell in bold has the highest calibration mean (rule fixed before the run) and reaches a test Dice of {mu:.3f} [{lo:.3f}, {hi:.3f}], {dm:+.3f} [{dl:+.3f}, {dh:+.3f}] against the calibrated MCD with CLAHE (paired). The decision to examine this grid followed test-patient ablation results.}}",
+                      r"\label{tab:ncgrid}", r"\footnotesize", r"\begin{tabular}{l" + "c" * len(ros) + "}", r"\toprule",
+                      " & " + " & ".join(f"$r_o={ro}$" for ro in ros) + r" \\", r"\midrule", *body,
+                      r"\bottomrule", r"\end{tabular}", r"\end{table*}"]) + "\n"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--results", default=os.path.join(os.path.dirname(__file__), "..", "results"))
@@ -277,13 +383,13 @@ def main():
     p = os.path.join(a.results, "brats_ablate8")
     if os.path.exists(os.path.join(p, "per_slice.csv")):
         open(os.path.join(a.tables, "tab_ablate8.tex"), "w").write(compare(
-            p, rng, "Component ablations at the calibrated operating point on the BraTS test patients. $\\Delta$Dice: variant minus calibrated MCD, paired, with bootstrap 95\\% CI; $p$: Holm-corrected paired Wilcoxon within this table.",
+            p, rng, "Component ablations at the calibrated operating point. $\\Delta$Dice: variant minus calibrated MCD on the test patients, paired, with bootstrap 95\\% CI. Changed: test patients whose Dice differs from the calibrated MCD; $r_{rb}$ and the Holm-corrected paired Wilcoxon $p$ (within this table) are computed on those patients only. Cal.\\ Dice: mean on the calibration patients. Time: mean wall-clock seconds per slice in this run (parallel workers on the machine in Section~\\ref{sec:setup}); indicative only.",
             "tab:ablate8", R, "ablate8"))
     p = os.path.join(a.results, "brats_sens8")
     if os.path.exists(os.path.join(p, "per_slice.csv")):
         open(os.path.join(a.tables, "tab_sens8.tex"), "w").write(compare(
-            p, rng, "Sensitivity of the calibrated MCD to its fixed parameters on the BraTS test patients (one parameter changed at a time). Columns as in Table~\\ref{tab:ablate8}.",
-            "tab:sens8", R, "sens8"))
+            p, rng, "Sensitivity of the calibrated MCD to its fixed parameters (one parameter changed at a time). Columns as in Table~\\ref{tab:ablate8}.",
+            "tab:sens8", R, "sens8", show_time=False))
     p = os.path.join(a.results, "brats_cal8")
     if os.path.exists(os.path.join(p, "per_slice.csv")):
         detection(p, rng, R)
@@ -293,6 +399,12 @@ def main():
     p = os.path.join(a.results, "brats_rg8")
     if os.path.exists(os.path.join(p, "per_slice.csv")):
         open(os.path.join(a.tables, "tab_rg8.tex"), "w").write(rg_table(p, rng, R))
+    p = os.path.join(a.results, "brats_ncgrid")
+    if os.path.exists(os.path.join(p, "per_slice.csv")):
+        open(os.path.join(a.tables, "tab_ncgrid.tex"), "w").write(ncgrid_table(p, rng, R))
+    t = clahe_tertiles(a.results, rng, R)
+    if t:
+        open(os.path.join(a.tables, "tab_clahe_tert.tex"), "w").write(t)
     t = resolution_table(a.results, rng, R)
     if t:
         open(os.path.join(a.tables, "tab_res.tex"), "w").write(t)

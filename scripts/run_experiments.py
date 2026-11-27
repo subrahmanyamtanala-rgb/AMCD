@@ -131,6 +131,14 @@ RG_TOL = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0)
 RG_SIGMA = (1.0, 2.0, 3.0)
 RG8 = {"CAL8": dict(_CAL8)}
 
+# After the ablations (sixth round): CLAHE lowered Dice at (8,1) on both calibration and
+# test patients. Radius grid without CLAHE (--suite ncgrid). Selection rule fixed before
+# the run (scripts/analyse_review3.py): highest mean Dice on the calibration patients;
+# ties to the smaller r_o, then the smaller r_c.
+NCGRID = {"CAL8": dict(_CAL8)}
+NCGRID.update({f"NC{ro:02d}{rc}": dict(_CAL8, fixed_r_o=ro, fixed_r_c=rc, use_clahe=False)
+               for ro in (4, 6, 8, 10, 12, 16) for rc in (1, 2, 3)})
+
 
 def _per_patient(make_iter, k, seed=0):
     """Patient-independent sample: k slices per patient (fixed seed).
@@ -200,7 +208,7 @@ def process(sample, methods, ablation, suite="v1"):
                 has_tumour=int(sample["has_tumour"]), gt_area=int(gt.sum()))
     table = {"review": REVIEW, "fixedgrid": FIXED_GRID, "scale2": SCALE2,
              "revision2": REVISION2, "ablate8": ABLATE8, "sens8": SENS8,
-             "cal8": CAL8, "iters8": ITERS8, "rg8": RG8,
+             "cal8": CAL8, "iters8": ITERS8, "rg8": RG8, "ncgrid": NCGRID,
              "res8": _res8(sample.get("resample", 1.0))}.get(suite, ABLATIONS)
     names = list(table) if ablation else ["AMCD"]
     bm = sample.get("brain_mask")
@@ -273,7 +281,7 @@ def main():
     ap.add_argument("--methods", nargs="*", default=None, help="subset of baselines")
     ap.add_argument("--no-ablation", action="store_true")
     ap.add_argument("--resume", action="store_true", help="append and skip already-processed slice IDs")
-    ap.add_argument("--suite", choices=["v1", "review", "fixedgrid", "scale2", "revision2", "ablate8", "sens8", "cal8", "iters8", "res8", "rg8"], default="v1",
+    ap.add_argument("--suite", choices=["v1", "review", "fixedgrid", "scale2", "revision2", "ablate8", "sens8", "cal8", "iters8", "res8", "rg8", "ncgrid"], default="v1",
                     help="v1: ablations A1-A5; review: F11/F21/F32/v2 matrix; fixedgrid: 15 fixed radii + v1/v2 (no asymmetry); scale2: r_o 6-20 + oracle per-slice radii")
     ap.add_argument("--resample", type=float, default=1.0,
                     help="BraTS only: resample slices by this factor (2 -> 0.5 mm, 0.5 -> 2 mm pixels)")

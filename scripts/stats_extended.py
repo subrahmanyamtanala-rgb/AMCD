@@ -249,7 +249,7 @@ def main():
             f"\\multicolumn{{3}}{{l}}{{Average precision {ap:.3f}; Brier score {brier:.3f}; ECE {ece:.3f} (Platt-scaled)}} \\\\",
             r"\midrule", r"Assumed prevalence & PPV & NPV \\", r"\midrule", *rows]
     open(os.path.join(a.tables, "tab_detection_ext.tex"), "w").write(table(
-        body, "Detection on BraTS test patients: confusion matrix, precision--recall and calibration summaries, and PPV/NPV re-weighted to assumed tumour-slice prevalences (sensitivity and specificity held at the test-split values). Platt scaling is fitted on the calibration split.",
+        body, "Detection with the original v1 configuration (not the calibrated MCD) on BraTS test patients: confusion matrix, precision--recall and calibration summaries, and PPV/NPV re-weighted to assumed tumour-slice prevalences (sensitivity and specificity held at the test-split values). Platt scaling is fitted on the calibration split.",
         "tab:det_ext", "lcc", r"\multicolumn{3}{l}{Summary} \\"))
     # ROC with bootstrap band + PR curve + reliability
     fpr_grid = np.linspace(0, 1, 101)
