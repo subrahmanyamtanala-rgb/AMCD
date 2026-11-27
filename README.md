@@ -66,7 +66,7 @@ FIGSHARE=... BRATS=... BRAIN_MASK_DIR=/data/figshare_brainmasks ./run_revision.s
 ```
 It runs the brain-mask diagnostic, the fixed-radius grid (15 cells) with the global and candidate scales on BraTS and on a patient-independent Figshare sample, optionally the validated-mask comparison, and `scripts/make_review_tables.py` (validation-optimised fixed radius vs adaptive scales on held-out test patients, size-stratified).
 
-**Round 4 (third review):** component ablations, parameter sensitivity and calibrated detection at (r_o, r_c) = (8, 1):
+**Rounds 4–5 (third and fourth reviews):** component ablations, MGAC iteration sweep, parameter sensitivity, calibrated detection, resolution test (resampled 2 mm / 0.5 mm pixels), tumour shape descriptors and small-tumour qualitative figure at (r_o, r_c) = (8, 1), about 5–6 h:
 ```bash
 BRATS=/data/BraTS2021_Training ./run_revision3.sh
 ```
@@ -103,4 +103,5 @@ See `CITATION.cff`. Please cite the archived release (Zenodo DOI above) and the 
 * **Cohort:** 1251 patients → 1251 tumour slices (largest-tumour axial slice) and 1225 tumour-free slices (26 cases have no tumour-free axial slice with ≥50% of the maximal brain area). Calibration: 263 + 255; test: 988 + 970.
 * **Environment:** `run_revision3.sh` writes `results/environment.txt` (Python, platform, `pip freeze`) on the machine that ran the experiments.
 * **Regenerate the manuscript numbers:** `python scripts/make_scale_paper.py --out-tables out/tables --out-figures out/figures` (scale study), `python scripts/analyse_review3.py` (ablations, sensitivity, calibrated detection once `run_revision3.sh` has been run).
+* **Bootstrap CIs** use a seed derived from the per-patient values, so the same result has the same interval in every table.
 * **Defaults preserved:** the sensitivity/ablation options added in `AMCDConfig` reproduce the published outputs bit-for-bit at their defaults.

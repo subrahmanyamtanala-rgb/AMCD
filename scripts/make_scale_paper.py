@@ -36,11 +36,32 @@ def hsplit(df):
     return h < 20
 
 
-def ci(x, rng):
+def _seed(x):
+    """Seed derived from the data, so the same per-patient values always give the same
+    bootstrap CI, whichever table or sentence reports them."""
+    return int(hashlib.md5(np.round(np.asarray(x, float), 10).tobytes()).hexdigest()[:8], 16)
+
+
+def ci(x, rng=None):
     x = np.asarray(x, float)
     x = x[~np.isnan(x)]
-    bs = [x[rng.integers(0, len(x), len(x))].mean() for _ in range(B)]
+    r = np.random.default_rng(_seed(x))
+    bs = [x[r.integers(0, len(x), len(x))].mean() for _ in range(B)]
     return float(x.mean()), float(np.percentile(bs, 2.5)), float(np.percentile(bs, 97.5))
+
+
+def rbc_ci(d):
+    from scipy.stats import rankdata
+    d = np.asarray(d, float)
+    d = d[~np.isnan(d)]
+
+    def f(v):
+        v = v[v != 0]
+        rk = rankdata(np.abs(v))
+        return (rk[v > 0].sum() - rk[v < 0].sum()) / rk.sum() if len(v) else 0.0
+    r = np.random.default_rng(_seed(d))
+    bs = [f(d[r.integers(0, len(d), len(d))]) for _ in range(B)]
+    return float(f(d)), float(np.percentile(bs, 2.5)), float(np.percentile(bs, 97.5))
 
 
 def holm(pv):
@@ -55,7 +76,12 @@ def holm(pv):
 def fp(p):
     if p is None or (isinstance(p, float) and np.isnan(p)):
         return "--"
-    return r"$<10^{-4}$" if p < 1e-4 else f"{p:.3f}"
+    if p < 1e-4:
+        return r"$<10^{-4}$"
+    if p < 1e-3:
+        m_, e_ = f"{p:.1e}".split("e")
+        return f"${m_}\\times10^{{{int(e_)}}}$"
+    return f"{p:.3f}"
 
 
 def tex_table(cap, lab, cols, head, body, star=False, resize=False):
@@ -156,7 +182,8 @@ def main():
         dd = (piv["CAL"] - piv[m]).dropna() if m != "CAL" else pd.Series(dtype=float)
         if m != "CAL":
             dmu, dlo, dhi = ci(dd, rng)
-            R[f"diff_{m}"] = dict(mean=dmu, lo=dlo, hi=dhi, rbc=rank_biserial(dd.values), n=int(len(dd)),
+            rb, rblo, rbhi = rbc_ci(dd.values)
+            R[f"diff_{m}"] = dict(mean=dmu, lo=dlo, hi=dhi, rbc=rb, rbc_lo=rblo, rbc_hi=rbhi, n=int(len(dd)),
                                   win=float((dd > 0).mean()), loss=float((dd < 0).mean()))
         R[f"dist_{m}"] = {c: dict(median=float(g[c].median()), q1=float(g[c].quantile(.25)), q3=float(g[c].quantile(.75)),
                                   n=int(g[c].notna().sum())) for c in ("dice", "sensitivity", "precision", "hd95", "assd")}
@@ -188,11 +215,11 @@ def main():
     body = []
     for m in order[:-1]:
         D = R[f"diff_{m}"]
-        body.append(f"{lab[m]} & {D['mean']:+.3f} [{D['lo']:+.3f}, {D['hi']:+.3f}] & {D['rbc']:+.2f} & "
+        body.append(f"{lab[m]} & {D['mean']:+.3f} [{D['lo']:+.3f}, {D['hi']:+.3f}] & {D['rbc']:+.2f} [{D['rbc_lo']:+.2f}, {D['rbc_hi']:+.2f}] & "
                     f"{100 * D['win']:.0f} / {100 * D['loss']:.0f} & {fp(R[f'test_{m}']['p_holm'])} \\\\")
     open(os.path.join(a.out_tables, "tab_diff.tex"), "w").write(tex_table(
-        "Paired Dice differences, calibrated MCD minus each method, on the 988 test patients: mean with bootstrap 95\\% CI, matched-pairs rank-biserial correlation $r_{rb}$ (effect size, $-1$ to $1$), share of patients where the calibrated MCD is better / worse (\\%), and Holm-corrected Wilcoxon $p$.",
-        "tab:diff", "lcccc", r"Comparison & $\Delta$Dice [95\% CI] & $r_{rb}$ & Better / worse (\%) & $p$ \\", body))
+        "Paired Dice differences, calibrated MCD minus each method, on the 988 test patients: mean with bootstrap 95\\% CI, matched-pairs rank-biserial correlation $r_{rb}$ (effect size, $-1$ to $1$) with bootstrap 95\\% CI, share of patients where the calibrated MCD is better / worse (\\%), and Holm-corrected Wilcoxon $p$.",
+        "tab:diff", "lcccc", r"Comparison & $\Delta$Dice [95\% CI] & $r_{rb}$ [95\% CI] & Better / worse (\%) & $p$ \\", body))
 
     # ---- split manifest and cohort flow ----
     mm = main_[main_.method == "AMCD"][["id", "patient", "has_tumour"]].copy()
@@ -204,6 +231,85 @@ def main():
                      cal_neg=int(((mm.split == "calibration") & (mm.has_tumour == 0)).sum()),
                      test_pos=int(((mm.split == "test") & (mm.has_tumour == 1)).sum()),
                      test_neg=int(((mm.split == "test") & (mm.has_tumour == 0)).sum()))
+
+    # ---- grid optimum: which radius each patient selects (ties counted) ----
+    ties = gpiv.ge(gopt.values[:, None] - 1e-12).sum(axis=1)
+    R["gridopt"]["n_ties"] = int((ties > 1).sum())
+    R["gridopt"]["near002_median"] = float(gpiv.ge(gopt.values[:, None] - 0.02).sum(axis=1).median())
+    cnt = gcfg.value_counts()
+    R["gridopt"]["counts"] = {k: int(v) for k, v in cnt.items()}
+    fig, ax = plt.subplots(figsize=(7.2, 2.3))
+    order_c = sorted(gpiv.columns, key=lambda c: (int(c[2:-1].split(",")[0]), int(c[-2])))
+    ax.bar(range(len(order_c)), [cnt.get(c, 0) for c in order_c],
+           color=["#2a6f97" if c == best else "#9db4c0" for c in order_c])
+    ax.set_xticks(range(len(order_c)), [c[1:] for c in order_c], rotation=60, fontsize=6)
+    ax.set_ylabel("patients")
+    ax.set_xlabel("$(r_o, r_c)$ giving the patient's highest Dice (ties: first in grid order)")
+    ax.set_title(f"Per-patient best cell on the {len(gopt)} test patients (dark: calibrated cell)", fontsize=8)
+    fig.tight_layout()
+    fig.savefig(os.path.join(a.out_figures, "fig_gridopt_counts.pdf"))
+    plt.close(fig)
+
+    # ---- S5: label-free two-level rule, every choice made on calibration patients ----
+    allfix = fixed.copy()
+    allfix["pred_area"] = (allfix.sensitivity * allfix.gt_area / allfix.precision).replace([np.inf, -np.inf], np.nan)
+    pv_all = allfix.pivot(index="id", columns="cfg", values="dice")
+    pa_all = allfix.pivot(index="id", columns="cfg", values="pred_area")
+    calid = set(allfix[is_cal].id)
+    cal_ids = [i for i in pv_all.index if i in calid]
+    test_ids = [i for i in pv_all.index if i not in calid]
+    probes = [c for c in ("F(2,1)", "F(4,1)", "F(6,1)") if c in pv_all]
+    smalls = [c for c in ("F(2,1)", "F(3,1)", "F(4,1)", "F(6,1)") if c in pv_all]
+    bestsel = None
+    for pr in probes:
+        for sm in smalls:
+            for q in np.round(np.arange(0.05, 0.65, 0.05), 2):
+                A = pa_all.loc[cal_ids, pr].quantile(q)
+                use_small = pa_all.loc[cal_ids, pr] < A
+                v = np.where(use_small, pv_all.loc[cal_ids, sm], pv_all.loc[cal_ids, best]).mean()
+                if bestsel is None or v > bestsel[0]:
+                    bestsel = (float(v), pr, sm, float(q), float(A))
+    _, pr, sm, q, A = bestsel
+    use_small_t = pa_all.loc[test_ids, pr] < A
+    two = pd.Series(np.where(use_small_t, pv_all.loc[test_ids, sm], pv_all.loc[test_ids, best]), index=test_ids)
+    piv["TWO"] = two.reindex(piv.index)
+    d2 = (piv["TWO"] - piv["CAL"]).dropna()
+    mu, lo, hi = ci(two)
+    dm, dl, dh = ci(d2)
+    R["two_level"] = dict(probe=pr, small=sm, q=q, area_thr=A, cal_dice=bestsel[0], dice=mu, lo=lo, hi=hi,
+                          delta=dm, dlo=dl, dhi=dh, p=float(wilcoxon(d2[d2 != 0]).pvalue),
+                          switched=float(use_small_t.mean()), n=int(len(two)))
+
+    # ---- subgroup statistics by size tertile ----
+    edges_t = np.quantile(test[test.name == "CAL"].gt_area, [0, 1 / 3, 2 / 3, 1])
+    area_t = test[test.name == "CAL"].set_index("id").gt_area
+    tert = pd.cut(area_t, edges_t, labels=["Small", "Medium", "Large"], include_lowest=True)
+    R["tertile_edges"] = [float(e) for e in edges_t]
+    body = []
+    for tt in ["Small", "Medium", "Large"]:
+        ids = tert[tert == tt].index
+        first = True
+        for m in ["RegionGrow", "v1-noAsym", "OR25", "TWO"]:
+            dd = (piv.loc[ids, m] - piv.loc[ids, "CAL"]).dropna()
+            dm_, dl_, dh_ = ci(dd)
+            rb, rbl, rbh = rbc_ci(dd.values)
+            p_ = float(wilcoxon(dd[dd != 0]).pvalue)
+            mu_c, lo_c, hi_c = ci(piv.loc[ids, "CAL"])
+            mu_m, lo_m, hi_m = ci(piv.loc[ids, m])
+            R[f"sub_{tt}_{m}"] = dict(n=int(len(dd)), cal=mu_c, cal_lo=lo_c, cal_hi=hi_c, m=mu_m, m_lo=lo_m, m_hi=hi_m,
+                                      delta=dm_, dlo=dl_, dhi=dh_, rbc=rb, p=p_)
+            name_m = {"RegionGrow": "Region growing", "v1-noAsym": "Global $r^\\star$ (v1)",
+                      "OR25": "Size rule $R_{eq}/4$ (oracle)", "TWO": "Two-level rule (S5)"}[m]
+            cal_txt = f"{mu_c:.3f} [{lo_c:.3f}, {hi_c:.3f}]" if first else ""
+            body.append(f"{tt + f' ($n$={len(dd)})' if first else ''} & {cal_txt} & {name_m} & {mu_m:.3f} [{lo_m:.3f}, {hi_m:.3f}] & "
+                        f"{dm_:+.3f} [{dl_:+.3f}, {dh_:+.3f}] & {rb:+.2f} & {fp(p_)} \\\\")
+            first = False
+        body.append(r"\midrule")
+    open(os.path.join(a.out_tables, "tab_size_stats.tex"), "w").write(tex_table(
+        f"Paired comparisons within tumour-area tertiles on the test patients (tertile boundaries {edges_t[1]:.0f} and {edges_t[2]:.0f}~mm$^2$). Dice with bootstrap 95\\% CI; $\\Delta$: method minus calibrated MCD, paired; $r_{{rb}}$: rank-biserial effect size; $p$: uncorrected paired Wilcoxon (exploratory subgroup analysis).",
+        "tab:size_stats", "lllcccc",
+        r"Tertile & Calibrated MCD & Comparator & Comparator Dice & $\Delta$Dice [95\% CI] & $r_{rb}$ & $p$ \\",
+        body[:-1], star=True, resize=True))
 
     # ---- Figure: per-patient distributions ----
     fig, ax = plt.subplots(figsize=(7.2, 2.6))

@@ -37,9 +37,10 @@ def is_cal(df):
     return df.patient.astype(str).apply(lambda p: int(hashlib.md5(p.encode()).hexdigest(), 16) % 100) < 20
 
 
-def ci(x, rng):
+def ci(x, rng=None):
     x = np.asarray(x, float)
     x = x[~np.isnan(x)]
+    rng = np.random.default_rng(int(hashlib.md5(np.round(x, 10).tobytes()).hexdigest()[:8], 16))
     bs = [x[rng.integers(0, len(x), len(x))].mean() for _ in range(B)]
     return float(x.mean()), float(np.percentile(bs, 2.5)), float(np.percentile(bs, 97.5))
 
@@ -127,6 +128,93 @@ def detection(path, rng, R):
                          tp=tp, fn=fn, fp=fp_, tn=tn, n_pos=int((y == 1).sum()), n_neg=int((y == 0).sum()))
 
 
+def iters_table(path, rng, R):
+    d = pd.read_csv(os.path.join(path, "per_slice.csv"))
+    d = d[(d.has_tumour == 1)]
+    t = d[~is_cal(d)]
+    body, out = [], {}
+    order = sorted(t.method.unique(), key=lambda m: int(m.split("N")[-1]) if "-N" in m else 36)
+    for m in order:
+        g = t[t.method == m]
+        mu, lo, hi = ci(g.dice, rng)
+        n = int(m.split("N")[-1]) if "-N" in m else 36
+        out[m] = dict(N=n, dice=mu, lo=lo, hi=hi, hd95_med=float(g.hd95.median()), runtime=float(g.runtime.mean()))
+        body.append(f"{n}{' (rule)' if m == 'CAL8' else ''} & {mu:.3f} [{lo:.3f}, {hi:.3f}] & {g.hd95.median():.1f} & {g.runtime.mean():.2f} \\\\")
+    R["iters8"] = out
+    return "\n".join([r"\begin{table}[t]", r"\centering",
+                      r"\caption{MGAC iteration budget at $(8,1)$ on the BraTS test patients (the published rule gives $N=36$ at this operating point).}",
+                      r"\label{tab:iters}", r"\footnotesize", r"\begin{tabular}{lccc}", r"\toprule",
+                      r"$N$ & Dice [95\% CI] & HD95 (median, mm) & Time (s) \\", r"\midrule", *body,
+                      r"\bottomrule", r"\end{tabular}", r"\end{table}"]) + "\n"
+
+
+def resolution_table(results, rng, R):
+    body, out = [], {}
+    for f in ("0.5", "0.75", "1.5", "2"):
+        p = os.path.join(results, f"brats_res{f}", "per_slice.csv")
+        if not os.path.exists(p):
+            continue
+        d = pd.read_csv(p)
+        d = d[d.has_tumour == 1]
+        t = d[~is_cal(d)]
+        for m in ("CAL8-px", "CAL8-mm", "CAL8-mm-rc"):
+            g = t[t.method == m]
+            if g.empty:
+                continue
+            mu, lo, hi = ci(g.dice, rng)
+            out[f"{f}_{m}"] = dict(dice=mu, lo=lo, hi=hi, r_o=int(g.r_o.iloc[0]), r_c=int(g.r_c.iloc[0]))
+            body.append(f"{1 / float(f):.2f} & {m.replace('CAL8-', '')} & $({int(g.r_o.iloc[0])},{int(g.r_c.iloc[0])})$ & {mu:.3f} [{lo:.3f}, {hi:.3f}] \\\\")
+        body.append(r"\midrule")
+    R["resolution"] = out
+    if not body:
+        return None
+    return "\n".join([r"\begin{table}[t]", r"\centering",
+                      r"\caption{Resolution test on resampled BraTS test slices: radius kept at 8~px (px) versus converted to 8~mm (mm; mm-rc also scales $r_c$). Reference at 1~mm: Table~\ref{tab:main}.}",
+                      r"\label{tab:res}", r"\footnotesize", r"\begin{tabular}{lccc}", r"\toprule",
+                      r"Spacing (mm) & Radius rule & $(r_o,r_c)$ & Dice [95\% CI] \\", r"\midrule", *body[:-1],
+                      r"\bottomrule", r"\end{tabular}", r"\end{table}"]) + "\n"
+
+
+def shape_analysis(results, R):
+    """Which tumour descriptor best predicts the per-patient best radius, and does an
+    inscribed-radius rule (coefficient chosen on calibration patients) beat R_eq/4?"""
+    from scipy.stats import spearmanr
+    sp = os.path.join(results, "brats_shape", "shape.csv")
+    if not os.path.exists(sp):
+        return
+    sh = pd.read_csv(sp).set_index("id")
+    g = pd.read_csv(os.path.join(results, "brats_grid", "per_slice.csv"))
+    r = pd.read_csv(os.path.join(results, "brats_rev2", "per_slice.csv"))
+    d = pd.concat([g[g.method.str.match(r"^G\d\d$")], r[r.method.str.match(r"^R\d\d$") & (r.method != "R06")]],
+                  ignore_index=True)
+    d = d[d.has_tumour == 1].reset_index(drop=True)
+    d["ro"] = np.where(d.method.str.startswith("G"), d.method.str[1:-1], d.method.str[1:]).astype(int)
+    d["rc"] = np.where(d.method.str.startswith("G"), d.method.str[-1], "1").astype(int)
+    opt = d.loc[d.groupby("id").dice.idxmax()].set_index("id").join(sh.drop(columns=["patient"]), how="inner")
+    cols = ["r_eq", "r_inscribed", "r_mean_thickness", "major_axis", "minor_axis", "elongation", "solidity", "n_components"]
+    R["shape_rho"] = {c: float(spearmanr(opt.ro, opt[c]).correlation) for c in cols}
+    # rule r_o = round(alpha * descriptor) restricted to r_c = 1 cells; alpha chosen on calibration patients
+    rc1 = d[d.rc == 1].pivot(index="id", columns="ro", values="dice")
+    avail = np.array(sorted(rc1.columns))
+    ids = rc1.index.intersection(sh.index)
+    calmask = pd.Series(sh.loc[ids, "patient"].astype(str).apply(lambda p: int(hashlib.md5(p.encode()).hexdigest(), 16) % 100) < 20, index=ids)
+    res = {}
+    if calmask.sum() == 0 or (~calmask).sum() == 0:
+        R["shape_rules"] = "skipped: calibration or test split empty"
+        return
+    for desc in ("r_eq", "r_inscribed", "r_mean_thickness", "minor_axis"):
+        best = None
+        for alpha in np.round(np.arange(0.05, 1.5, 0.025), 3):
+            ro = np.clip(np.round(alpha * sh.loc[ids, desc].values), avail.min(), avail.max())
+            ro = avail[np.abs(avail[None, :] - ro[:, None]).argmin(axis=1)]
+            v = rc1.loc[ids].values[np.arange(len(ids)), np.searchsorted(avail, ro)]
+            cd = v[calmask.values].mean()
+            if best is None or cd > best[0]:
+                best = (cd, alpha, v)
+        res[desc] = dict(alpha=float(best[1]), cal=float(best[0]), test=float(best[2][~calmask.values].mean()))
+    R["shape_rules"] = res
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--results", default=os.path.join(os.path.dirname(__file__), "..", "results"))
@@ -148,6 +236,13 @@ def main():
     p = os.path.join(a.results, "brats_cal8")
     if os.path.exists(os.path.join(p, "per_slice.csv")):
         detection(p, rng, R)
+    p = os.path.join(a.results, "brats_iters8")
+    if os.path.exists(os.path.join(p, "per_slice.csv")):
+        open(os.path.join(a.tables, "tab_iters.tex"), "w").write(iters_table(p, rng, R))
+    t = resolution_table(a.results, rng, R)
+    if t:
+        open(os.path.join(a.tables, "tab_res.tex"), "w").write(t)
+    shape_analysis(a.results, R)
     json.dump(R, open(os.path.join(a.tables, "review3.json"), "w"), indent=1,
               default=lambda o: None if isinstance(o, float) and np.isnan(o) else str(o))
     print(json.dumps(R, indent=1, default=str))

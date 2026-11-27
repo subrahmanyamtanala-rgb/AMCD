@@ -115,6 +115,16 @@ SENS8 = {
 }
 
 
+# Fourth review: MGAC iteration sweep at (8,1) (published rule gives N = 36 there)
+ITERS8 = {f"CAL8-N{n:03d}": dict(_CAL8, mgac_iters=n) for n in (20, 40, 60, 80, 100, 150)}
+ITERS8["CAL8"] = dict(_CAL8)
+# Resolution test (--suite res8 with --resample f): radius 8 px vs radius round(8 mm / spacing)
+def _res8(f):
+    return {"CAL8-px": dict(_CAL8),
+            "CAL8-mm": dict(_CAL8, fixed_r_o=max(1, int(round(8 * f)))),
+            "CAL8-mm-rc": dict(_CAL8, fixed_r_o=max(1, int(round(8 * f))), fixed_r_c=max(1, int(round(1 * f))))}
+
+
 def _per_patient(make_iter, k, seed=0):
     """Patient-independent sample: k slices per patient (fixed seed).
     Two passes so that only slice ids, not images, are held in memory."""
@@ -163,8 +173,10 @@ def _samples_raw(args):
     if args.dataset == "figshare":
         yield from iter_figshare(args.root)
     elif args.dataset == "brats":
-        yield from iter_brats(args.root, modality=args.modality, slices=args.slices,
-                              n_negative=args.n_negative)
+        for smp in iter_brats(args.root, modality=args.modality, slices=args.slices,
+                              n_negative=args.n_negative, resample=args.resample):
+            smp["resample"] = args.resample
+            yield smp
     else:
         for s in range(args.n):
             img, gt = synthetic_phantom(256, seed=s, tumour=(s % 4 != 3))
@@ -181,7 +193,8 @@ def process(sample, methods, ablation, suite="v1"):
                 has_tumour=int(sample["has_tumour"]), gt_area=int(gt.sum()))
     table = {"review": REVIEW, "fixedgrid": FIXED_GRID, "scale2": SCALE2,
              "revision2": REVISION2, "ablate8": ABLATE8, "sens8": SENS8,
-             "cal8": CAL8}.get(suite, ABLATIONS)
+             "cal8": CAL8, "iters8": ITERS8,
+             "res8": _res8(sample.get("resample", 1.0))}.get(suite, ABLATIONS)
     names = list(table) if ablation else ["AMCD"]
     bm = sample.get("brain_mask")
     for name in names:
@@ -241,8 +254,10 @@ def main():
     ap.add_argument("--methods", nargs="*", default=None, help="subset of baselines")
     ap.add_argument("--no-ablation", action="store_true")
     ap.add_argument("--resume", action="store_true", help="append and skip already-processed slice IDs")
-    ap.add_argument("--suite", choices=["v1", "review", "fixedgrid", "scale2", "revision2", "ablate8", "sens8", "cal8"], default="v1",
+    ap.add_argument("--suite", choices=["v1", "review", "fixedgrid", "scale2", "revision2", "ablate8", "sens8", "cal8", "iters8", "res8"], default="v1",
                     help="v1: ablations A1-A5; review: F11/F21/F32/v2 matrix; fixedgrid: 15 fixed radii + v1/v2 (no asymmetry); scale2: r_o 6-20 + oracle per-slice radii")
+    ap.add_argument("--resample", type=float, default=1.0,
+                    help="BraTS only: resample slices by this factor (2 -> 0.5 mm, 0.5 -> 2 mm pixels)")
     ap.add_argument("--per-patient", type=int, default=0,
                     help="patient-independent sample: k slices per patient")
     ap.add_argument("--brain-mask-dir", default="",

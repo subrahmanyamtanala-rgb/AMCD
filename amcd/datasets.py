@@ -33,8 +33,17 @@ def iter_figshare(root):
                    spacing=(1.0, 1.0), skull_stripped=False, has_tumour=True)
 
 
+def _resample(img, msk, factor):
+    """Resample a 1 mm slice by `factor` (2 -> 0.5 mm pixels, 0.5 -> 2 mm pixels):
+    linear for the image, nearest for the mask."""
+    from scipy import ndimage as ndi
+    if factor == 1:
+        return img, msk
+    return ndi.zoom(img, factor, order=1), ndi.zoom(msk.astype(np.uint8), factor, order=0).astype(bool)
+
+
 def iter_brats(root, modality="flair", slices="max", min_area=100,
-               n_negative=1, rng_seed=0):
+               n_negative=1, rng_seed=0, resample=1.0):
     """Yield axial 2-D slices from BraTS cases.
 
     slices = "max"   -> slice with the largest whole-tumour area per case
@@ -61,17 +70,18 @@ def iter_brats(root, modality="flair", slices="max", min_area=100,
             idx = [int(k) for k in np.where(area >= min_area)[0]]
         cid = os.path.basename(c)
         for k in idx:
-            yield dict(id=f"{cid}_z{k:03d}", image=np.rot90(vol[:, :, k]),
-                       mask=np.rot90(seg[:, :, k]), label="glioma", patient=cid,
-                       spacing=tuple(float(s) for s in sp), skull_stripped=True,
+            im_k, ms_k = _resample(np.rot90(vol[:, :, k]), np.rot90(seg[:, :, k]), resample)
+            yield dict(id=f"{cid}_z{k:03d}", image=im_k, mask=ms_k, label="glioma", patient=cid,
+                       spacing=tuple(float(s) / resample for s in sp), skull_stripped=True,
                        has_tumour=True)
         neg = np.where((area == 0) & (brain_area > 0.5 * brain_area.max()))[0]
         if n_negative and neg.size:
             for k in rng.choice(neg, size=min(n_negative, neg.size), replace=False):
                 k = int(k)
-                yield dict(id=f"{cid}_z{k:03d}_neg", image=np.rot90(vol[:, :, k]),
-                           mask=np.zeros_like(np.rot90(seg[:, :, k])), label="none",
-                           patient=cid, spacing=tuple(float(s) for s in sp),
+                im_k, ms_k = _resample(np.rot90(vol[:, :, k]), np.zeros_like(np.rot90(seg[:, :, k])), resample)
+                yield dict(id=f"{cid}_z{k:03d}_neg", image=im_k,
+                           mask=ms_k, label="none",
+                           patient=cid, spacing=tuple(float(s) / resample for s in sp),
                            skull_stripped=True, has_tumour=False)
 
 

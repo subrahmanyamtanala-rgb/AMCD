@@ -49,6 +49,7 @@ class AMCDConfig:
     scoring: str = "cues"             # "cues" (five-cue score) | "largest" (largest admissible component)
     theta_q: float = 40.0             # MGAC balloon threshold: percentile of g inside the brain
     iter_scale: float = 1.0           # multiplier on the MGAC iteration budget N
+    mgac_iters: int = 0               # >0: use exactly this many MGAC iterations (overrides the rule)
 
 
 @dataclass
@@ -207,6 +208,8 @@ def amcd_segment(img, cfg: AMCDConfig = None, keep_stages=False, brain_mask=None
         # published rule N = clip(4d + 20, 20, max_iter); iter_scale rescales both N and its bounds
         n_iter = int(np.clip(round(cfg.iter_scale * (4 * d + 20)),
                              round(cfg.iter_scale * 20), round(cfg.iter_scale * cfg.max_iter)))
+        if cfg.mgac_iters > 0:
+            n_iter = int(cfg.mgac_iters)
         thr_g = float(np.percentile(g[brain], cfg.theta_q))
         ls = segmentation.morphological_geodesic_active_contour(
             g, n_iter, init_level_set=init.astype(np.int8),
