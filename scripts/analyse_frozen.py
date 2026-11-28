@@ -153,7 +153,8 @@ def main():
     fz = json.load(open(a.frozen))
     d = pd.read_csv(os.path.join(a.results, "per_slice.csv"))
     R = {"frozen": {k: fz[k]["cell"] for k in ("MCD-noCLAHE", "SMCD")}, "frozen_created": fz["created"]}
-    cells = f"MCD without CLAHE {fz['MCD-noCLAHE']['cell']}, simplified MCD {fz['SMCD']['cell']}"
+    rr = lambda c: f"$({int(c[2:4])},{int(c[4])})$"
+    cells = f"MCD without CLAHE {rr(fz['MCD-noCLAHE']['cell'])}, simplified MCD {rr(fz['SMCD']['cell'])}"
     if a.cohort == "brats":
         t = d[(~is_cal(d)) & (d.has_tumour == 1)]
         tex = summarise(t, f"Frozen CLAHE-free configurations ({cells}; chosen on the calibration patients only) on the BraTS~2021 test patients, reference-selected slice. These patients informed earlier design decisions, so this is not an independent estimate. Primary comparisons Holm-corrected as one family of four; others exploratory. Net better: share of patients improved minus share worsened (all patients). $r_{{rb}}$: on patients whose Dice changed (their number in brackets).",
@@ -171,7 +172,7 @@ def main():
             R["label_free"] = dict(n=int(len(hit)), tumour_on_chosen_slice=float((hit.gt_area > 0).mean()),
                                    chosen_is_max_slice=float((hit.slice_index == hit.case_max_slice).mean()),
                                    median_slice_offset=float((hit.slice_index - hit.case_max_slice).abs().median()))
-            tex2 = summarise(lf, f"Frozen configurations on the independent cohort with LABEL-FREE slice selection: per patient, the axial slice with the highest simplified-MCD candidate score; all methods are scored against the reference on that slice (a chosen slice without tumour scores Dice 0 if the mask is non-empty and 1 if it is empty).",
+            tex2 = summarise(lf, f"Secondary analysis: frozen configurations on the independent cohort with label-free slice selection. Per patient, the axial slice with the highest simplified-MCD candidate score is used, and all methods are scored against the reference on that slice (a chosen slice without tumour scores Dice 0 if the mask is non-empty and 1 if it is empty). $p$-values are Holm-adjusted within this table for reference; these comparisons are not part of the primary family.",
                              "tab:frozen_indep_lf", R, "independent_label_free")
             open(os.path.join(a.tables, f"tab_frozen_{a.tag}_labelfree.tex"), "w").write(tex2)
         else:
