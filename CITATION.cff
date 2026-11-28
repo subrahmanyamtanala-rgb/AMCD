@@ -1,20 +1,25 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "AMCD: Adaptive Morphological Contour Detection for brain-tumour segmentation in MR images"
-version: 1.0.0
-date-released: 2026-11-26
+version: 1.1.0
+date-released: 2026-11-28
 license: MIT
-doi: 10.5281/zenodo.24560813
 repository-code: "https://github.com/subrahmanyamtanala-rgb/AMCD"
 authors:
   - family-names: Tanala
     given-names: Subrahmanyam
     affiliation: "Department of Electrical and Electronics Engineering, Anil Neerukonda Institute of Technology and Sciences (ANITS), Visakhapatnam, India"
     orcid: "https://orcid.org/0009-0003-7760-0522"
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.24560813
+    description: "Zenodo archive of v1.0.0 (the first release); later versions are listed on that record"
 keywords:
   - brain tumour segmentation
   - mathematical morphology
   - pattern spectrum
   - morphological reconstruction
   - geodesic active contour
+  - morphological scale selection
+  - FLAIR
   - MRI
