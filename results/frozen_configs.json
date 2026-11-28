@@ -1,0 +1,77 @@
+{
+ "created": "2026-11-28T09:23:59",
+ "grid_file": "results\\brats_simp\\per_slice.csv",
+ "grid_sha256": "06d8b8848e0e94bdcc0d78c4387b0c864f72b09eafc2fa42104e5b23bafe5418",
+ "n_calibration_patients": 263,
+ "rule": "highest mean Dice on calibration patients; ties to smaller r_o, then smaller r_c",
+ "note": "selection used calibration-patient rows only",
+ "MCD-noCLAHE": {
+  "cell": "NC081",
+  "r_o": 8,
+  "r_c": 1,
+  "cal_dice": 0.8097548947179756,
+  "config": {
+   "adaptive_se": false,
+   "fixed_r_o": 8,
+   "fixed_r_c": 1,
+   "use_asymmetry": false,
+   "use_clahe": false
+  },
+  "cal_grid": {
+   "NC041": 0.7431,
+   "NC042": 0.738,
+   "NC043": 0.7315,
+   "NC061": 0.7972,
+   "NC062": 0.7949,
+   "NC063": 0.7802,
+   "NC081": 0.8098,
+   "NC082": 0.802,
+   "NC083": 0.7967,
+   "NC101": 0.7848,
+   "NC102": 0.7895,
+   "NC103": 0.7911,
+   "NC121": 0.7394,
+   "NC122": 0.7477,
+   "NC123": 0.7586,
+   "NC161": 0.6027,
+   "NC162": 0.6053,
+   "NC163": 0.6139
+  }
+ },
+ "SMCD": {
+  "cell": "SP082",
+  "r_o": 8,
+  "r_c": 2,
+  "cal_dice": 0.8047184845060025,
+  "config": {
+   "adaptive_se": false,
+   "fixed_r_o": 8,
+   "fixed_r_c": 2,
+   "use_asymmetry": false,
+   "use_clahe": false,
+   "diffusion_iter": 0,
+   "refine": "none",
+   "scoring": "largest"
+  },
+  "cal_grid": {
+   "SP041": 0.7717,
+   "SP042": 0.7694,
+   "SP043": 0.7504,
+   "SP061": 0.7895,
+   "SP062": 0.7836,
+   "SP063": 0.7775,
+   "SP081": 0.8042,
+   "SP082": 0.8047,
+   "SP083": 0.7991,
+   "SP101": 0.7795,
+   "SP102": 0.7865,
+   "SP103": 0.7854,
+   "SP121": 0.7341,
+   "SP122": 0.7417,
+   "SP123": 0.7493,
+   "SP161": 0.5904,
+   "SP162": 0.6015,
+   "SP163": 0.6138
+  }
+ }
+}

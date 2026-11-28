@@ -374,6 +374,37 @@ def ncgrid_table(path, rng, R):
                       r"\bottomrule", r"\end{tabular}", r"\end{table*}"]) + "\n"
 
 
+def simp_grid_table(path, fz_path, R):
+    """Calibration grid of the two CLAHE-free pipelines (--suite simp): calibration / test
+    mean Dice per cell; the frozen cell (scripts/freeze_configs.py) in bold."""
+    d = pd.read_csv(os.path.join(path, "per_slice.csv"))
+    d = d[d.has_tumour == 1]
+    cal, t = d[is_cal(d)], d[~is_cal(d)]
+    fz = json.load(open(fz_path))
+    ros, rcs = (4, 6, 8, 10, 12, 16), (1, 2, 3)
+    body, out = [], {}
+    for key, pre, name in (("MCD-noCLAHE", "NC", "MCD without CLAHE"), ("SMCD", "SP", "Simplified MCD")):
+        cm = cal[cal.method.str.startswith(pre)].groupby("method").dice.mean()
+        tm = t[t.method.str.startswith(pre)].groupby("method").dice.mean()
+        tbest = sorted(tm.index, key=lambda c: (-round(tm[c], 6), int(c[2:4]), int(c[4])))[0]
+        out[key] = dict(frozen=fz[key]["cell"], cal=cm.round(4).to_dict(), test=tm.round(4).to_dict(), test_best=tbest)
+        body.append(r"\multicolumn{7}{l}{\emph{" + name + r"}} \\")
+        for rc in rcs:
+            row = []
+            for ro in ros:
+                m = f"{pre}{ro:02d}{rc}"
+                txt = f"{cm[m]:.3f} / {tm[m]:.3f}"
+                row.append(r"\textbf{" + txt + "}" if m == fz[key]["cell"] else txt)
+            body.append(f"\\quad $r_c={rc}$ & " + " & ".join(row) + r" \\")
+    R["simp_grid"] = out
+    return "\n".join([r"\begin{table*}[t]", r"\centering",
+                      r"\caption{Calibration grid of the two CLAHE-free pipelines on BraTS~2021: mean Dice on calibration / test patients. Bold: the cell frozen on the calibration patients only (Section~\ref{sec:confirm}). The test values are shown for completeness and were not used; on the test patients the best cells would have been " + f"$({int(out['MCD-noCLAHE']['test_best'][2:4])},{int(out['MCD-noCLAHE']['test_best'][4])})$ and $({int(out['SMCD']['test_best'][2:4])},{int(out['SMCD']['test_best'][4])})$." + "}",
+                      r"\label{tab:simpgrid}", r"\footnotesize", r"\setlength{\tabcolsep}{3pt}", r"\resizebox{\linewidth}{!}{%",
+                      r"\begin{tabular}{l" + "c" * len(ros) + "}", r"\toprule",
+                      " & " + " & ".join(f"$r_o={ro}$" for ro in ros) + r" \\", r"\midrule", *body,
+                      r"\bottomrule", r"\end{tabular}}", r"\end{table*}"]) + "\n"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--results", default=os.path.join(os.path.dirname(__file__), "..", "results"))
@@ -404,6 +435,10 @@ def main():
     p = os.path.join(a.results, "brats_ncgrid")
     if os.path.exists(os.path.join(p, "per_slice.csv")):
         open(os.path.join(a.tables, "tab_ncgrid.tex"), "w").write(ncgrid_table(p, rng, R))
+    p = os.path.join(a.results, "brats_simp")
+    fzp = os.path.join(a.results, "frozen_configs.json")
+    if os.path.exists(os.path.join(p, "per_slice.csv")) and os.path.exists(fzp):
+        open(os.path.join(a.tables, "tab_simpgrid.tex"), "w").write(simp_grid_table(p, fzp, R))
     t = clahe_tertiles(a.results, rng, R)
     if t:
         open(os.path.join(a.tables, "tab_clahe_tert.tex"), "w").write(t)
