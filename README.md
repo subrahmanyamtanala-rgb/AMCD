@@ -1,6 +1,6 @@
 # AMCD — Adaptive Morphological Contour Detection for brain-tumour segmentation
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24560813.svg)](https://doi.org/10.5281/zenodo.24560813) · MIT licence
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24560811.svg)](https://doi.org/10.5281/zenodo.24560811) · MIT licence
 
 Code accompanying the manuscript *"Adaptive Morphological Contour Detection of Brain MR Images for Tumor Region Segmentation"*.
 
@@ -112,7 +112,7 @@ python scripts/run_experiments.py --dataset figshare --root /data/figshare --sui
 `results/brats/per_slice.csv` (1251 tumour + 1225 tumour-free FLAIR slices) and `results/figshare/per_slice.csv`: the **103-slice systematic sample** (files 1, 31, …, 3061; 86 patients) from the first evaluation, on which the brain-extraction failure was diagnosed (`per_slice_incl_pilot.csv` additionally contains development slices 2 and 3, excluded). `results/figshare_grid/per_slice.csv`: the **233-patient sample** (one slice per patient, `--per-patient 1`) on which all scale configurations were run. Both are reported in the paper only as a documented failure, not as validation hold the per-slice metrics behind the manuscript tables. Only derived metrics are included; the images themselves must be obtained from their providers.
 
 ## Citation
-See `CITATION.cff`. Please cite the archived release (Zenodo DOI above) and the accompanying article once published.
+See `CITATION.cff`. The manuscript version is release v1.1.0, archived at [10.5281/zenodo.24626177](https://doi.org/10.5281/zenodo.24626177); the badge above is the concept DOI, which resolves to the latest version. Please cite the archived release and the accompanying article once published.
 
 ## Reproducibility
 * **Data split:** `results/split/brats_split_manifest.csv` lists every BraTS slice (tumour and tumour-free) with its patient and calibration/test assignment (MD5 hash of the patient id; 20% calibration).
